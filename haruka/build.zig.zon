@@ -1,0 +1,7 @@
+.{
+    .name = .haruka,
+    .version = "0.0.1",
+    .minimum_zig_version = "0.17.1",
+    .paths = .{""},
+    .fingerprint = 0xde875367514bb54d,
+}

@@ -12,4 +12,12 @@ mise install
 
 ## Build
 
-To build the project, run `zig build` from the `haruka` directory.
+To build the project, run the following from the `haruka` directory:
+```sh
+zig build
+```
+
+To see build options:
+```sh
+zig build -h
+```

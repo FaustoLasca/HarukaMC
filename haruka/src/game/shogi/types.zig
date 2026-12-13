@@ -70,6 +70,15 @@ pub const Bitboard = struct {
         break :brk bb;
     };
     pub const file9: u81 = file1 << 8;
+
+    pub const b_promzone: u81 = brk: {
+        var bb: u81 = 0;
+        for (0..27) |i| {
+            bb += 1 << i;
+        }
+        break :brk bb;
+    };
+    pub const w_promzone: u81 = b_promzone << (9*6);
 };
 
 
@@ -135,6 +144,30 @@ pub const Square = enum(u7) {
 };
 
 
+pub const Move =  packed struct(u16) {
+    from: packed union(u7) {
+        sq: Square,
+        drop: packed struct(u7) {
+            pt: PieceType,
+            _pad: u3 = 0,
+        }
+    },
+    drop: bool,
+    to_sq: Square,
+    promotion: bool,
+    
+   pub inline fn fromSq(self: Move) Square {
+        assert(!self.drop);
+        return self.from.sq;
+    }
+
+    pub inline fn fromPt(self: Move) PieceType {
+        assert(self.drop);
+        return self.from.drop.pt;
+    }
+};
+
+
 const testing = std.testing;
 const print = std.debug.print;
 
@@ -172,4 +205,21 @@ test "squares and directions" {
     try testing.expectEqual(Square.no_sq, Square.sq95.add(.w));
     try testing.expectEqual(Square.no_sq, Square.sq59.add(.sse));
     try testing.expectEqual(Square.no_sq, Square.sq51.add(.nne));
+}
+
+test "move" {
+    var move: Move = .{
+        .drop = false,
+        .from = .{ .sq = .sq55 },
+        .to_sq = .sq54,
+        .promotion = false
+    };
+
+    try testing.expectEqual(16, @bitSizeOf(Move));
+    try testing.expectEqual(Square.sq55, move.fromSq());
+
+    move.drop = true;
+    move.from = .{ .drop = .{.pt = .rook} };
+
+    try testing.expectEqual(PieceType.rook, move.fromPt());
 }

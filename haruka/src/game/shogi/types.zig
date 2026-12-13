@@ -219,7 +219,7 @@ test "move" {
     try testing.expectEqual(Square.sq55, move.fromSq());
 
     move.drop = true;
-    move.from = .{ .drop = .{.pt = .rook} };
+    move.from.drop.pt = .rook; 
 
     try testing.expectEqual(PieceType.rook, move.fromPt());
 }

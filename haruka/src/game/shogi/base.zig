@@ -1,5 +1,7 @@
 const std = @import("std");
 const assert = std.debug.assert;
+const EnumArray = std.EnumArray;
+const EnumSet = std.EnumSet;
 
 pub const Player = enum(u1) {
     black,
@@ -12,9 +14,8 @@ pub const Player = enum(u1) {
 
 
 pub const PieceType = enum(u4) {
-    no_piece,
-
-    king,
+    // unpromoted, hand pieces
+    // at the beginning to index hands easily
     gold,
     silver,
     lance,
@@ -23,6 +24,10 @@ pub const PieceType = enum(u4) {
     rook,
     pawn,
 
+    // king
+    king,
+
+    // promoted pieces
     p_silver,
     p_lance,
     p_knight,
@@ -30,23 +35,33 @@ pub const PieceType = enum(u4) {
     p_rook,
     p_pawn,
 
+    // last no_piece
+    no_piece,
+
+
+    // constants
+    pub const num = 14;
+    pub const num_hand = 7;
+
+
     pub inline fn isPromoted(self: PieceType) bool {
+        assert(self != .no_piece);
         return @backingInt(self) >= @backingInt(PieceType.p_silver);
     }
 
     pub inline fn canPromote(self: PieceType) bool {
         return (@backingInt(self) >= @backingInt(PieceType.silver)) and 
-               (@backingInt(self) < @backingInt(PieceType.p_silver));
+               (@backingInt(self) <= @backingInt(PieceType.pawn));
     }
 
     pub inline fn promote(self: PieceType) PieceType {
         assert(self.canPromote()); // disappeart in release fast and small
-        return @fromBackingInt(@backingInt(self) + 6);
+        return @fromBackingInt(@backingInt(self) + 7);
     }
 
     pub inline fn unpromote(self: PieceType) PieceType {
         assert(self.isPromoted()); // disappears in release fast and small
-        return @fromBackingInt(@backingInt(self) - 6);
+        return @fromBackingInt(@backingInt(self) - 7);
     }
 };
 
@@ -65,7 +80,7 @@ pub const Bitboard = struct {
     pub const file1: u81 = brk: {
         var bb: u81 = 0;
         for (0..9) |i| {
-            bb |= 1 << i*9;
+            bb |= 1 << i * 9;
         }
         break :brk bb;
     };
@@ -82,31 +97,34 @@ pub const Bitboard = struct {
 };
 
 
-pub const Direction = enum(i6) {
-    n = -9,
-    ne = -10,
-    e = -1,
-    se = 8,
-    s = 9,
-    sw = 10,
-    w = 1,
-    nw = -8,
-    nne = -19,
-    nnw = -17,
-    sse = 17,
-    ssw = 19,
+pub const Direction = enum {
+    n, ne, e, se, s, sw, w, nw, nne, nnw, sse, ssw,
+    no_dir,
 
-    no_dir = 0,
+    const deltaTable: [12]i6 = .{
+        -9, -10, -1, 8, 9, 10, 1, -8, -19, -17, 17, 19
+    };
+    pub inline fn delta(self: Direction) i6 {
+        return deltaTable[@backingInt(self)];
+    }
 
+    const forbiddenBBTable = init: {
+        var table: [12]u81 = undefined;
+        for (&table, 0..) |*el, i| {
+            const dir: Direction = @fromBackingInt(i);
+            el.* = switch(dir) {
+                .e, .ne, .se, .nne, .sse => Bitboard.file9,
+                .w, .nw, .sw, .nnw, .ssw => Bitboard.file1,
+                .no_dir => unreachable,
+                else => 0
+            };
+        }
+        break :init table;
+    };
     /// returns the bitboard of the forbidden squares
     /// after making the move
     pub inline fn forbiddenBB(self: Direction) u81 {
-        return switch (self) {
-            .e, .ne, .se, .nne, .sse => Bitboard.file9,
-            .w, .nw, .sw, .nnw, .ssw => Bitboard.file1,
-            .no_dir => unreachable,
-            else => 0
-        };
+        return forbiddenBBTable[@backingInt(self)];
     }
 };
 
@@ -126,20 +144,23 @@ pub const Square = enum(u7) {
 
     pub inline fn bb(self: Square) u81 {
         assert(self != .no_sq);
-        return 1 << @backingInt(self);
+        return @as(u81, 1) << @backingInt(self);
     }
 
     pub inline fn add(self: Square, dir: Direction) Square {
         const sq: i8 = @backingInt(self);
-        const d: i8 = @backingInt(dir);
-        const r = sq + d;
+        const r = sq + dir.delta();
         if (r<0 or r>=81) return .no_sq;
         const r_sq: Square = @fromBackingInt(@intCast(r));
         return if (r_sq.bb() & dir.forbiddenBB() == 0) r_sq else .no_sq;
     }
 
     pub inline fn sub(self: Square, dir: Direction) Square {
-        return self.add(@fromBackingInt(-@backingInt(dir)));
+        const sq: i8 = @backingInt(self);
+        const r = sq - dir.delta();
+        if (r<0 or r>=81) return .no_sq;
+        const r_sq: Square = @fromBackingInt(@intCast(r));
+        return if (r_sq.bb() & dir.forbiddenBB() == 0) r_sq else .no_sq;
     }
 };
 
@@ -149,7 +170,7 @@ pub const Move =  packed struct(u16) {
         sq: Square,
         drop: packed struct(u7) {
             pt: PieceType,
-            _pad: u3 = 0,
+            _pad: u3 = undefined,
         }
     },
     drop: bool,
@@ -192,8 +213,6 @@ test "piece type" {
 
 test "piece" {
     try testing.expectEqual(1, @sizeOf(Piece));
-    const piece: Piece = .noPiece();
-    try testing.expectEqual(0, @backingInt(piece));
 }
 
 test "squares and directions" {

@@ -16,17 +16,17 @@ pub const Position = struct {
 
     // mailbox bord representation
     board: [81]Piece = @splat(Piece.noPiece()),
-    hands: [2][PieceType.num_hand]u8 = @splat(0),
+    hands: [2][PieceType.num_hand]u8 = @splat(@splat(0)),
     king_sq: [2]Square = @splat(.no_sq),
 
     // bitboard representation
     all_pieces_bb: [2]u81 = @splat(0),
-    pieces_bb: [2][PieceType.num]u81 = @splat(0),
+    pieces_bb: [2][PieceType.num]u81 = @splat(@splat(0)),
 
     // data for efficiency
-    pawn_files: [2][9]bool = @splat(false),
+    pawn_files: [2][9]bool = @splat(@splat(false)),
     checkers: u81 = 0,
-    checkSquares: [2][PieceType.num]u81 = @splat(0),
+    checkSquares: [2][PieceType.num]u81 = @splat(@splat(0)),
     blockers: [2]u81,
     pinners: [2]u81,
     lineOfSight: [2]u81,
@@ -34,3 +34,11 @@ pub const Position = struct {
     // history of zobrist keys, needed to check repetitions
     key_history: ArrayList(u64) = .empty,
 };
+
+
+const testing = std.testing;
+const print = std.debug.print;
+
+test "position" {
+    print("{}\n", .{@sizeOf(Position)});
+}

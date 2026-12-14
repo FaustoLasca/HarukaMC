@@ -43,15 +43,20 @@ pub const PieceType = enum(u4) {
     pub const num = 14;
     pub const num_hand = 7;
 
-
+    
+    const promotedSet: EnumSet(PieceType) = .initMany(&.{
+        .p_silver, .p_lance, .p_knight, .p_bishop, .p_rook, .p_pawn
+    });
     pub inline fn isPromoted(self: PieceType) bool {
         assert(self != .no_piece);
-        return @backingInt(self) >= @backingInt(PieceType.p_silver);
+        return promotedSet.contains(self);
     }
 
+    const canPromoteSet: EnumSet(PieceType) = .initMany(&.{
+        .silver, .lance, .knight, .bishop, .rook, .pawn
+    });
     pub inline fn canPromote(self: PieceType) bool {
-        return (@backingInt(self) >= @backingInt(PieceType.silver)) and 
-               (@backingInt(self) <= @backingInt(PieceType.pawn));
+        return canPromoteSet.contains(self);
     }
 
     pub inline fn promote(self: PieceType) PieceType {

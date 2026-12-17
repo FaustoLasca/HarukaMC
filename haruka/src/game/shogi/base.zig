@@ -42,6 +42,7 @@ pub const PieceType = enum(u4) {
     // constants
     pub const num = 14;
     pub const num_hand = 7;
+    pub const max_hand_count = 18;
 
     
     const promotedSet: EnumSet(PieceType) = .initMany(&.{

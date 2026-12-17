@@ -9,13 +9,12 @@ const Move = base.Move;
 
 
 pub const ZobristKey = struct {
-    // zobrist key is 64bits
     key: u64 = 0,
 
     // struct with the random key values
     const Values = struct {
         board: [81][2][PieceType.num]u64,
-        hand: [2][PieceType.num_hand]u64,
+        hand: [2][PieceType.num_hand][PieceType.max_hand_count]u64,
         stm: u64
     };
     // initialized at compile time

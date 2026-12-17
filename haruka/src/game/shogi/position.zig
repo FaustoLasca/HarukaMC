@@ -13,20 +13,20 @@ pub const ZobristKey = struct {
     key: u64 = undefined,
 
     // struct with the random key values
-    const Keys = struct {
+    const Values = struct {
         board: [81][2][PieceType.num]u64,
         hand: [2][PieceType.num_hand]u64,
         stm: u64
     };
     // initialized at compile time
-    pub const keys = init: {
-        var values: Keys = undefined;
+    pub const values = init: {
+        var v: Values = undefined;
         const default_prng: std.Random.DefaultPrng = .init(42);
         const prng = default_prng.random();
-        prng.bytes(std.mem.asBytes(&values.board));
-        prng.bytes(std.mem.asBytes(&values.hand));
-        prng.bytes(std.mem.asBytes(&values.stm));
-        break :init values;
+        prng.bytes(std.mem.asBytes(&v.board));
+        prng.bytes(std.mem.asBytes(&v.hand));
+        prng.bytes(std.mem.asBytes(&v.stm));
+        break :init v;
     };
 };
 

@@ -10,7 +10,7 @@ const Move = base.Move;
 
 pub const ZobristKey = struct {
     // zobrist key is 64bits
-    key: u64 = undefined,
+    key: u64 = 0,
 
     // struct with the random key values
     const Values = struct {

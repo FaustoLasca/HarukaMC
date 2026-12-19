@@ -79,6 +79,46 @@ pub const Piece = packed struct(u5) {
     pub inline fn noPiece() Piece {
         return Piece{.piece_type = .no_piece, .player = .black};
     }
+
+    pub const PieceError = error {
+        InvalidChar,
+        InvalidPiece
+    };
+    pub fn toChar(self: Piece) PieceError!u8 {
+        var char: u8 = switch (self.piece_type) {
+            .gold => 'g',
+            .silver => 's',
+            .lance => 'l',
+            .knight => 'n',
+            .bishop => 'b',
+            .rook => 'r',
+            .pawn => 'p',
+            .king => 'k',
+            else => return PieceError.InvalidPiece
+        };
+        if (self.player == .black) char = std.ascii.toUpper(char);
+        return char;
+    }
+    pub fn fromChar(char: u8) PieceError!Piece {
+        var player: Player = .white;
+        var c = char;
+        if (std.ascii.isUpper(char)) {
+            player = .black;
+            c = std.ascii.toLower(char);
+        }
+        const pt: PieceType = switch (c) {
+            'g' => .gold,
+            's' => .silver,
+            'l' => .lance,
+            'n' => .knight,
+            'b' => .bishop,
+            'r' => .rook,
+            'p' => .pawn,
+            'k' => .king,
+            else => return PieceError.InvalidChar
+        };
+        return Piece{.player = player, .piece_type = pt};
+    }
 };
 
 
@@ -219,6 +259,16 @@ test "piece type" {
 
 test "piece" {
     try testing.expectEqual(1, @sizeOf(Piece));
+    // test char conversions
+    const players = [_]Player{.black, .white};
+    for (players) |player| {
+        const pts = [_]PieceType{.gold, .silver, .lance, .knight, .bishop, .rook,.pawn, .king};
+        for (pts) |pt| {
+            const piece: Piece = .{.piece_type = pt, .player = player};
+            const char: u8 = try piece.toChar();
+            try testing.expectEqual(piece, Piece.fromChar(char));
+        }
+    }
 }
 
 test "squares and directions" {

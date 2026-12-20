@@ -99,7 +99,7 @@ pub const Position = struct {
     }
 
 
-    pub fn add_piece(self: *Position, piece: Piece, square: Square) void {
+    inline fn add_piece(self: *Position, piece: Piece, square: Square) void {
         // update mailbox
         self.board[square.idx()] = Piece;
         // update bboxes
@@ -107,7 +107,7 @@ pub const Position = struct {
         self.all_pieces_bb |= bb;
         self.pieces_bb[piece.player.idx()][piece.piece_type.idx()] |= bb;
     }
-    pub fn remove_piece(self: *Position, square: Square) void {
+    inline fn remove_piece(self: *Position, square: Square) void {
         const piece = self.board[square.idx()];
         // update mailbox
         self.board[square.idx()] = .noPiece();
@@ -116,7 +116,7 @@ pub const Position = struct {
         self.all_pieces_bb |= bb;
         self.pieces_bb[piece.player.idx()][piece.piece_type.idx()] |= bb;
     }
-    pub fn move_piece(self: *Position, from: Square, to: Square) void {
+    inline fn move_piece(self: *Position, from: Square, to: Square) void {
         const piece = self.board[from.idx()];
         // update mailbox
         self.board[from.idx()] = .noPiece();
@@ -127,10 +127,10 @@ pub const Position = struct {
         self.pieces_bb[piece.player.idx()][piece.piece_type.idx()] |= bb;
     }
 
-    pub fn add_hand_piece(self: *Position, player: Player, pt: PieceType) void {
+    inline fn add_hand_piece(self: *Position, player: Player, pt: PieceType) void {
         self.hands[player.idx()][pt.idx()] += 1;
     }
-    pub fn remove_hand_piece(self: *Position, player: Player, pt: PieceType) void {
+    inline fn remove_hand_piece(self: *Position, player: Player, pt: PieceType) void {
         self.hands[player.idx()][pt.idx()] -= 1;
     }
 

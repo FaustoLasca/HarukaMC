@@ -81,14 +81,12 @@ pub const Position = struct {
         self.key_history.shrinkRetainingCapacity(0);
     }
 
-
     pub fn clone(self: *const Position, gpa: Allocator) Allocator.Error!Position {
         var pos: Position = self;
         try pos.key_history.clone(gpa);
         return pos;
     }
-
-
+    
     /// restores from a previous position, retaining the key_history arraylist memory
     pub fn restoreFromPrevious(self: *Position, pos: *const Position) void {
         // keep the current key_history
@@ -98,6 +96,42 @@ pub const Position = struct {
         // restore the key_history and shrink it to the correct length
         self.key_history = history;
         self.key_history.shrinkRetainingCapacity(pos.key_history.items.len);
+    }
+
+
+    pub fn add_piece(self: *Position, piece: Piece, square: Square) void {
+        // update mailbox
+        self.board[square.idx()] = Piece;
+        // update bboxes
+        const bb = square.bb();
+        self.all_pieces_bb |= bb;
+        self.pieces_bb[piece.player.idx()][piece.piece_type.idx()] |= bb;
+    }
+    pub fn remove_piece(self: *Position, square: Square) void {
+        const piece = self.board[square.idx()];
+        // update mailbox
+        self.board[square.idx()] = .noPiece();
+        // update bboxes
+        const bb = square.bb();
+        self.all_pieces_bb |= bb;
+        self.pieces_bb[piece.player.idx()][piece.piece_type.idx()] |= bb;
+    }
+    pub fn move_piece(self: *Position, from: Square, to: Square) void {
+        const piece = self.board[from.idx()];
+        // update mailbox
+        self.board[from.idx()] = .noPiece();
+        self.board[to.idx()] = piece;
+        // update bitboards
+        const bb = from.bb() | to.bb();
+        self.all_pieces_bb |= bb;
+        self.pieces_bb[piece.player.idx()][piece.piece_type.idx()] |= bb;
+    }
+
+    pub fn add_hand_piece(self: *Position, player: Player, pt: PieceType) void {
+        self.hands[player.idx()][pt.idx()] += 1;
+    }
+    pub fn remove_hand_piece(self: *Position, player: Player, pt: PieceType) void {
+        self.hands[player.idx()][pt.idx()] -= 1;
     }
 
     
@@ -135,8 +169,9 @@ pub const Position = struct {
                 // otherwise it's the next charachter
                 } else {
                     // assing the piece to the board
-                    const sq_idx = rank_n * 9 + file_n;
-                    self.board[sq_idx] = Piece.fromChar(char) catch return SfenError.InvalidBoard;
+                    const sq: Square = @fromBackingInt(rank_n * 9 + file_n);
+                    const piece = Piece.fromChar(char) catch return SfenError.InvalidBoard;
+                    self.add_piece(piece, sq);
                 }
             }
             rank_n += 1;
@@ -154,9 +189,7 @@ pub const Position = struct {
         if (hands[0] != '-') {
             for (hands) |char| {
                 const piece = Piece.fromChar(char) catch SfenError.InvalidHands;
-                const pl_idx = @backingInt(piece.player);
-                const pt_idx = @backingInt(piece.piece_type);
-                self.hands[pl_idx][pt_idx] += 1;
+                self.add_hand_piece(piece.player, piece.piece_type);
             }
         }
 

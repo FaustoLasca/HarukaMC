@@ -10,6 +10,10 @@ pub const Player = enum(u1) {
     pub inline fn opponent(self: Player) Player {
         return @fromBackingInt(@backingInt(self)^1);
     }
+
+    pub inline fn idx(self: Player) u1 {
+        return @backingInt(self);
+    }
 };
 
 
@@ -44,7 +48,11 @@ pub const PieceType = enum(u4) {
     pub const num_hand = 7;
     pub const max_hand_count = 18;
 
-    
+    pub inline fn idx(self: PieceType) u4 {
+        assert(self != .no_piece);
+        return @backingInt(self);
+    }
+
     const promotedSet: EnumSet(PieceType) = .initMany(&.{
         .p_silver, .p_lance, .p_knight, .p_bishop, .p_rook, .p_pawn
     });
@@ -187,6 +195,11 @@ pub const Square = enum(u7) {
     sq19, sq29, sq39, sq49, sq59, sq69, sq79, sq89, sq99,
 
     no_sq,
+
+    pub inline fn idx(self: Square) u7 {
+        assert(self != .no_sq);
+        return @backingInt(self);
+    }
 
     pub inline fn bb(self: Square) u81 {
         assert(self != .no_sq);

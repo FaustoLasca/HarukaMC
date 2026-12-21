@@ -16,17 +16,19 @@ pub const ZobristKey = struct {
     // struct with the random key values
     const Values = struct {
         board: [81][2][PieceType.num]u64,
-        hand: [2][PieceType.num_hand][PieceType.max_hand_count]u64,
+        hand: [2][PieceType.num_hand][PieceType.max_hand_count + 1]u64,
         stm: u64
     };
     // initialized at compile time
     pub const values = init: {
+        // default 1000 branch quota is exceded in this block
+        @setEvalBranchQuota(100_000);
         var v: Values = undefined;
-        const default_prng: std.Random.DefaultPrng = .init(42);
+        var default_prng: std.Random.DefaultPrng = .init(42);
         const prng = default_prng.random();
-        prng.bytes(std.mem.asBytes(&v.board));
-        prng.bytes(std.mem.asBytes(&v.hand));
-        prng.bytes(std.mem.asBytes(&v.stm));
+        for (std.mem.bytesAsSlice(u64, std.mem.asBytes(&v.board))) |*k| k.* = prng.int(u64);
+        for (std.mem.bytesAsSlice(u64, std.mem.asBytes(&v.hand))) |*k| k.* = prng.int(u64);
+        v.stm = prng.int(u64);
         break :init v;
     };
 };
@@ -39,7 +41,7 @@ pub const Position = struct {
     n_moves: u16 = 0,
 
     // mailbox bord representation
-    board: [81]Piece = @splat(Piece.noPiece()),
+    board: [81]Piece = @splat(Piece.no_piece),
     hands: [2][PieceType.num_hand]u8 = @splat(@splat(0)),
     king_sq: [2]Square = @splat(.no_sq),
 
@@ -56,7 +58,7 @@ pub const Position = struct {
     lineOfSight: [2]u81 = @splat(0),
 
     // history of zobrist keys, needed to check repetitions
-    key_history: ArrayList(u64) = .empty,
+    key_history: ArrayList(ZobristKey) = .empty,
 
 
     pub fn reset(self: *Position) void {
@@ -65,7 +67,7 @@ pub const Position = struct {
         self.winner = null;
         self.n_moves = 0;
 
-        self.board = @splat(Piece.noPiece());
+        self.board = @splat(Piece.no_piece);
         self.hands = @splat(@splat(0));
 
         self.all_pieces_bb = @splat(0);
@@ -79,6 +81,10 @@ pub const Position = struct {
         self.lineOfSight = @splat(0);
 
         self.key_history.shrinkRetainingCapacity(0);
+    }
+
+    pub fn deinit(self: *Position, gpa: Allocator) void {
+        self.key_history.deinit(gpa);
     }
 
     pub fn clone(self: *const Position, gpa: Allocator) Allocator.Error!Position {
@@ -110,7 +116,7 @@ pub const Position = struct {
     inline fn remove_piece(self: *Position, square: Square) void {
         const piece = self.board[square.idx()];
         // update mailbox
-        self.board[square.idx()] = .noPiece();
+        self.board[square.idx()] = .no_piece;
         // update bboxes
         const bb = square.bb();
         self.all_pieces_bb[piece.player.idx()] |= bb;
@@ -119,7 +125,7 @@ pub const Position = struct {
     inline fn move_piece(self: *Position, from: Square, to: Square) void {
         const piece = self.board[from.idx()];
         // update mailbox
-        self.board[from.idx()] = .noPiece();
+        self.board[from.idx()] = .no_piece;
         self.board[to.idx()] = piece;
         // update bitboards
         const bb = from.bb() | to.bb();
@@ -134,6 +140,26 @@ pub const Position = struct {
         self.hands[player.idx()][pt.idx()] -= 1;
     }
 
+
+    pub fn computeKey(self: *const Position) ZobristKey {
+        var key: u64 = 0;
+        // board
+        for (self.board, 0..) |piece, sq_idx| {
+            if (piece != Piece.no_piece) {
+                key ^= ZobristKey.values.board[sq_idx][piece.player.idx()][piece.piece_type.idx()];
+            }
+        }
+        // hand
+        for (self.hands, 0..) |hand, pl_idx| {
+            for (hand, 0..) |count, pt_idx| {
+                for (0..count) |c| key ^= ZobristKey.values.hand[pl_idx][pt_idx][c];
+            }
+        }
+        // stm
+        if (self.side_to_move == .black) key ^= ZobristKey.values.stm;
+        return ZobristKey{.key = key};
+    }
+
     
     pub const SfenError = error {
         MissingField,
@@ -142,8 +168,9 @@ pub const Position = struct {
         InvalidHands,
         InvalidNMoves,
     };
+    const SetSfenError = SfenError || Allocator.Error;
     /// sets the position from a sfen string
-    pub fn setSfen(self: *Position, sfen: []const u8) SfenError!void {
+    pub fn setSfen(self: *Position, gpa: Allocator, sfen: []const u8) SetSfenError!void {
         self.reset();
         
         // get the fields with a TokenIterator
@@ -208,6 +235,9 @@ pub const Position = struct {
 
         //set n_moves
         self.n_moves = std.fmt.parseInt(u16, n_moves, 10) catch return SfenError.InvalidNMoves;
+
+        // add the first element to the key_history with the positoin's computed key
+        try self.key_history.append(gpa, self.computeKey());
     }
 
     /// fills the buffer with the position's sfen, return the sfen's slice
@@ -222,7 +252,7 @@ pub const Position = struct {
                 const square: Square = @fromBackingInt(@intCast(rank_n * 9 + file_n));
                 var piece = self.board[square.idx()];
                 // if the square is empty, add to empty
-                if (piece == Piece.noPiece()) empty += 1
+                if (piece == Piece.no_piece) empty += 1
                 else {
                     // add empty 
                     if (empty > 0) {
@@ -305,16 +335,20 @@ const print = std.debug.print;
 test "position" {
     print("{}\n", .{@sizeOf(Position)});
 
+    const allocator = testing.allocator;
+
     var position: Position = .{};
+    defer position.deinit(allocator);
     const sfens = [_][]const u8 {
         "lnsgk2nl/1r4gs1/p1pppp1pp/1p4p2/7P1/2P6/PP1PPPP1P/1SG4R1/LN2KGSNL b Bb 56",
         "lnsgkgsnl/1r5b1/ppppppppp/9/9/2P6/PP1PPPPPP/1B5R1/LNSGKGSNL w - 2",
         "l3+Pg1nl/1+R+P1gsk2/p2psp1pp/4p1pl1/3+bS1n2/2p2B3/P3PPPPP/5GKS1/7NL w RN2Pg 70",
     };
     for (sfens) |sfen| {
-        try position.setSfen(sfen);
+        try position.setSfen(allocator, sfen);
         var buff: [256]u8 = undefined;
         const got_sfen = try position.getSfen(&buff);
         try testing.expectEqualStrings(sfen, got_sfen);
+        try testing.expectEqual(1, position.key_history.items.len);
     }
 }

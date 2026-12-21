@@ -84,9 +84,7 @@ pub const Piece = packed struct(u5) {
     piece_type: PieceType,
     player: Player,
 
-    pub inline fn noPiece() Piece {
-        return Piece{.piece_type = .no_piece, .player = .black};
-    }
+    pub const no_piece = Piece{.piece_type = .no_piece, .player = .black};
 
     pub const PieceError = error {
         InvalidChar,
@@ -195,6 +193,8 @@ pub const Square = enum(u7) {
     sq19, sq29, sq39, sq49, sq59, sq69, sq79, sq89, sq99,
 
     no_sq,
+
+    pub const all = std.enums.values(Square)[0..81];
 
     pub inline fn idx(self: Square) u7 {
         assert(self != .no_sq);

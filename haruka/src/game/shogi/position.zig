@@ -101,10 +101,10 @@ pub const Position = struct {
 
     inline fn add_piece(self: *Position, piece: Piece, square: Square) void {
         // update mailbox
-        self.board[square.idx()] = Piece;
+        self.board[square.idx()] = piece;
         // update bboxes
         const bb = square.bb();
-        self.all_pieces_bb |= bb;
+        self.all_pieces_bb[piece.player.idx()] |= bb;
         self.pieces_bb[piece.player.idx()][piece.piece_type.idx()] |= bb;
     }
     inline fn remove_piece(self: *Position, square: Square) void {
@@ -113,7 +113,7 @@ pub const Position = struct {
         self.board[square.idx()] = .noPiece();
         // update bboxes
         const bb = square.bb();
-        self.all_pieces_bb |= bb;
+        self.all_pieces_bb[piece.player.idx()] |= bb;
         self.pieces_bb[piece.player.idx()][piece.piece_type.idx()] |= bb;
     }
     inline fn move_piece(self: *Position, from: Square, to: Square) void {
@@ -123,7 +123,7 @@ pub const Position = struct {
         self.board[to.idx()] = piece;
         // update bitboards
         const bb = from.bb() | to.bb();
-        self.all_pieces_bb |= bb;
+        self.all_pieces_bb[piece.player.idx()] |= bb;
         self.pieces_bb[piece.player.idx()][piece.piece_type.idx()] |= bb;
     }
 
@@ -143,26 +143,26 @@ pub const Position = struct {
         InvalidNMoves,
     };
     /// sets the position from a sfen string
-    pub fn set(self: *Position, sfen: []const u8) SfenError!void {
+    pub fn setSfen(self: *Position, sfen: []const u8) SfenError!void {
         self.reset();
         
         // get the fields with a TokenIterator
-        var fields = std.mem.tokenizeScalar(u8, sfen, " ");
+        var fields = std.mem.tokenizeScalar(u8, sfen, ' ');
         const board = fields.next() orelse return SfenError.MissingField;
         const stm = fields.next() orelse return SfenError.MissingField;
         const hands = fields.next() orelse return SfenError.MissingField;
         const n_moves = fields.next() orelse return SfenError.MissingField;
 
         // set the board
-        const ranks = std.mem.splitScalar(u8, board, "/");
-        var rank_n: u8 = 0;
+        var ranks = std.mem.splitScalar(u8, board, '/');
+        var rank_n: u7 = 0;
         while (ranks.next()) |rank| {
-            var file_n: u8 = 8;
+            var file_n: u7 = 8;
             var promote: bool = false;
             for (rank) |char| {
                 // digit skips files
                 if (std.ascii.isDigit(char)) {
-                    file_n -= char - '0';
+                    file_n -|= @intCast(char - '0');
                 // '+' means the next charachter is promoted
                 } else if (char == '+') {
                     promote = true;
@@ -170,8 +170,13 @@ pub const Position = struct {
                 } else {
                     // assing the piece to the board
                     const sq: Square = @fromBackingInt(rank_n * 9 + file_n);
-                    const piece = Piece.fromChar(char) catch return SfenError.InvalidBoard;
+                    var piece = Piece.fromChar(char) catch return SfenError.InvalidBoard;
+                    if (promote) {
+                        piece.piece_type = piece.piece_type.promote();
+                        promote = false;
+                    }
                     self.add_piece(piece, sq);
+                    file_n -|= 1;
                 }
             }
             rank_n += 1;
@@ -187,14 +192,109 @@ pub const Position = struct {
 
         //set the hands
         if (hands[0] != '-') {
+            var count: u8 = 0;
             for (hands) |char| {
-                const piece = Piece.fromChar(char) catch SfenError.InvalidHands;
-                self.add_hand_piece(piece.player, piece.piece_type);
+                if (std.ascii.isDigit(char)) {
+                    // pawns could be >= 10, two digits, solve it with this trick
+                    count = count * 10 + char - '0';
+                } else {
+                    const piece = Piece.fromChar(char) catch return SfenError.InvalidHands;
+                    count = if (count > 0) count else 1;
+                    self.hands[piece.player.idx()][piece.piece_type.idx()] += count;
+                    count = 0;
+                }
             }
         }
 
         //set n_moves
         self.n_moves = std.fmt.parseInt(u16, n_moves, 10) catch return SfenError.InvalidNMoves;
+    }
+
+    /// fills the buffer with the position's sfen, return the sfen's slice
+    pub fn getSfen(self: *const Position, buff: []u8) Piece.PieceError![]const u8 {
+        var i: usize = 0;
+        // board field
+        var rank_n: isize = 0;
+        while (rank_n < 9) : (rank_n += 1) {
+            var empty: u8 = 0;
+            var file_n: isize = 8;
+            while (file_n >= 0) : (file_n -= 1) {
+                const square: Square = @fromBackingInt(@intCast(rank_n * 9 + file_n));
+                var piece = self.board[square.idx()];
+                // if the square is empty, add to empty
+                if (piece == Piece.noPiece()) empty += 1
+                else {
+                    // add empty 
+                    if (empty > 0) {
+                        buff[i] = '0' + empty;
+                        i += 1;
+                        empty = 0;
+                    }
+                    // if the piece is promoted, add '+'
+                    if (piece.piece_type.isPromoted()) {
+                        piece.piece_type = piece.piece_type.unpromote();
+                        buff[i] = '+';
+                        i += 1;
+                    }
+                    // add the piece char
+                    buff[i] = try piece.toChar();
+                    i += 1;
+                }
+            }
+            if (empty > 0) {
+                buff[i] = '0' + empty;
+                i += 1;
+            } 
+            if (rank_n != 8) {
+                buff[i] = '/';
+                i += 1;
+            }
+        }
+
+        buff[i] = ' ';
+        i += 1;
+
+        // stm field
+        buff[i] = if (self.side_to_move == .black) 'b' else 'w';
+        i += 1;
+        buff[i] = ' ';
+        i += 1;
+
+        // hands field
+        var total_count: u8 = 0;
+        const pt_order = [_]PieceType{.rook, .bishop, .gold, .silver, .knight, .lance, .pawn};
+        for (self.hands, 0..) |hand, pl_idx| {
+            for (pt_order) |pt| {
+                const count = hand[pt.idx()];
+                total_count += count;
+                const piece = Piece{
+                    .player = @fromBackingInt(@intCast(pl_idx)),
+                    .piece_type = pt
+                };
+                if (count > 1) {
+                    buff[i] = '0' + count;
+                    i += 1;
+                }
+                if (count > 0) {
+                    buff[i] = try piece.toChar();
+                    i += 1;
+                }
+            }
+        }
+        // if there are no hand pieces, add '-'
+        if (total_count == 0) {
+            buff[i] = '-';
+            i += 1;
+        }
+        buff[i] = ' ';
+        i += 1;
+
+        // move count field
+        const n_len = std.fmt.printInt(buff[i..], self.n_moves, 10, .lower, .{});
+        i += n_len;
+
+        // return the slice
+        return buff[0..i];
     }
 };
 
@@ -204,4 +304,17 @@ const print = std.debug.print;
 
 test "position" {
     print("{}\n", .{@sizeOf(Position)});
+
+    var position: Position = .{};
+    const sfens = [_][]const u8 {
+        "lnsgk2nl/1r4gs1/p1pppp1pp/1p4p2/7P1/2P6/PP1PPPP1P/1SG4R1/LN2KGSNL b Bb 56",
+        "lnsgkgsnl/1r5b1/ppppppppp/9/9/2P6/PP1PPPPPP/1B5R1/LNSGKGSNL w - 2",
+        "l3+Pg1nl/1+R+P1gsk2/p2psp1pp/4p1pl1/3+bS1n2/2p2B3/P3PPPPP/5GKS1/7NL w RN2Pg 70",
+    };
+    for (sfens) |sfen| {
+        try position.setSfen(sfen);
+        var buff: [256]u8 = undefined;
+        const got_sfen = try position.getSfen(&buff);
+        try testing.expectEqualStrings(sfen, got_sfen);
+    }
 }

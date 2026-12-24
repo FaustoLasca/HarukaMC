@@ -4,7 +4,7 @@ pub fn build(b: *std.Build) void {
     // Standart target and optimization options.
     const target = b.standardTargetOptions(.{});
     const optimize = b.standardOptimizeOption(.{});
-    
+
     // The executable itself is added and installed
     const exe = b.addExecutable(.{
         .name = "haruka",

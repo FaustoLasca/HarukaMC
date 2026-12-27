@@ -35,8 +35,7 @@ pub fn Node(comptime Game: type) type {
         }
 
         pub fn isLeaf(self: *const Self) bool {
-            // node is a leaf if children haven't been initialized
-            // and it isn't terminal
+            // node is a leaf when it has no children (terminal or not initialized)
             return self.children.len == 0;
         }
     };
@@ -75,7 +74,8 @@ pub fn Mcts(comptime Game: type) type {
             Allocator.Error![]const *Node(Game)
         {
             var node = &self.root_node;
-            var depth: usize = 0;
+            node_buff[0] = node; // root as first node in the stack
+            var depth: usize = 1;
             while (!node.isLeaf()) {
                 var max: f32 = -math.inf(f32);
                 var max_node: *Node(Game) = undefined;
@@ -96,7 +96,7 @@ pub fn Mcts(comptime Game: type) type {
                 try pos.makeMove(gpa, node.move);
                 depth += 1;
             }
-            return node_buff[0..(depth + 1)];
+            return node_buff[0..depth];
         }
 
         /// performs random rollout from the position and returns the result

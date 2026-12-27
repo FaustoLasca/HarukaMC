@@ -14,6 +14,14 @@ const Move = base.Move;
 const attacks = @import("attacks.zig");
 const movegen = @import("movegen.zig");
 
+/// escape sequences for the terminal, they apply to all the text that comes after them
+const ansi = struct {
+    const reset = "\x1b[0m";
+    const dim = "\x1b[2m";
+    // black is cyan, white is red
+    const players = [2][]const u8{ "\x1b[36m", "\x1b[31m" };
+};
+
 pub const ZobristKey = struct {
     key: u64 = 0,
 
@@ -787,6 +795,51 @@ pub const Position = struct {
         return buff[0..i];
     }
 
+    /// prints the board with the names of files and ranks, and the hands with the letters used to
+    /// drop the pieces. It's called by print("{f}", .{&pos})
+    pub fn format(self: *const Position, w: *std.Io.Writer) std.Io.Writer.Error!void {
+        // the board is seen from black's side, each hand is on the side of its player
+        try self.formatHand(w, .white);
+        // these digits are as wide as the kanji. Two characters are about as wide as a line is tall,
+        // so without spaces between the pieces the board is square
+        try w.writeAll("\n９８７６５４３２１\n");
+        for (0..9) |rank| {
+            for (0..9) |i| {
+                const file = 8 - i;
+                const piece = self.board[rank * 9 + file];
+                const color = if (piece == Piece.no_piece)
+                    ansi.dim
+                else
+                    ansi.players[piece.player.idx()];
+                try w.print("{s}{s}{s}", .{ color, piece.piece_type.kanji(), ansi.reset });
+            }
+            try w.print(" {c}\n", .{"abcdefghi"[rank]});
+        }
+        try self.formatHand(w, .black);
+
+        // a mate is only known after calling isGameOver, which can't be done from here
+        if (self.game_over) return;
+        const color = ansi.players[self.side_to_move.idx()];
+        try w.print("\n{s}{t}{s} to move", .{ color, self.side_to_move, ansi.reset });
+        if (self.checkers != 0) try w.writeAll(" (in check)");
+    }
+
+    /// prints the pieces in hand with their letter and count: "black: 角B 歩P×3"
+    fn formatHand(self: *const Position, w: *std.Io.Writer, player: Player) std.Io.Writer.Error!void {
+        const color = ansi.players[player.idx()];
+        try w.print("{s}{t}{s}:", .{ color, player, ansi.reset });
+        for (self.hands[player.idx()], 0..) |count, i| {
+            if (count == 0) continue;
+            const pt: PieceType = @fromBackingInt(@intCast(i));
+            // drops are written with an uppercase letter for both players
+            const piece: Piece = .{ .piece_type = pt, .player = .black };
+            // only hand pieces are here, they always have a char
+            const char = piece.toChar() catch unreachable;
+            try w.print(" {s}{s}{s}{c}", .{ color, pt.kanji(), ansi.reset, char });
+            if (count > 1) try w.print("×{d}", .{count});
+        }
+    }
+
     // game independent names
 
     /// sets the initial position of the game
@@ -839,6 +892,30 @@ test "hand counts and invalid sfens" {
     // missing king
     const no_king = "9/9/9/9/9/9/9/9/4K4 b - 1";
     try testing.expectError(error.InvalidBoard, position.setSfen(allocator, no_king));
+}
+
+test "format" {
+    const allocator = testing.allocator;
+    var position: Position = .{};
+    defer position.deinit(allocator);
+    var buff: [4096]u8 = undefined;
+
+    // from the top left corner, white's rook is before the bishop and black's rook is after it
+    try position.setStart(allocator);
+    var text = try std.fmt.bufPrint(&buff, "{f}", .{&position});
+    const rook = PieceType.rook.kanji();
+    const bishop = PieceType.bishop.kanji();
+    try testing.expect(std.mem.indexOf(u8, text, rook).? < std.mem.indexOf(u8, text, bishop).?);
+    try testing.expect(
+        std.mem.lastIndexOf(u8, text, bishop).? < std.mem.lastIndexOf(u8, text, rook).?,
+    );
+    try testing.expectEqual(18, std.mem.count(u8, text, PieceType.pawn.kanji()));
+
+    // hands and check
+    try position.setSfen(allocator, "4k4/9/9/9/9/9/9/4r4/4K4 b G12P2b 1");
+    text = try std.fmt.bufPrint(&buff, "{f}", .{&position});
+    for ([_][]const u8{ "G", "P×12", "B×2", "in check" }) |str|
+        try testing.expect(std.mem.indexOf(u8, text, str) != null);
 }
 
 test "clone and restore" {

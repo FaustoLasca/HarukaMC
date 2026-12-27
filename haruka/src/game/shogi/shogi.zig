@@ -10,6 +10,7 @@
 //!     - `max_string_len`, `toString(buff)`, `fromString(str)`
 //! - `Position`: state of a game, `.{}` is a valid value to call the setters on
 //!     - `setStart(gpa)`, `setString(gpa, str)`, `getString(buff)`, `deinit(gpa)`
+//!     - `format(w)`: prints the board for a person, it's called by `print("{f}", .{&pos})`
 //!     - `clone(gpa)`, `restoreFromPrevious(pos)`
 //!     - `legalMoves()`: there are none if and only if the game is over. The slice can point inside
 //!       the position, so it's only valid until the position changes

@@ -87,6 +87,28 @@ pub const PieceType = enum(u4) {
         assert(self.isPromoted()); // disappears in release fast and small
         return @fromBackingInt(@backingInt(self) - 7);
     }
+
+    /// returns the symbol of the piece, or a dot for no_piece. All of them take the space of two
+    /// normal characters in a terminal
+    pub fn kanji(self: PieceType) []const u8 {
+        return switch (self) {
+            .gold => "金",
+            .silver => "銀",
+            .lance => "香",
+            .knight => "桂",
+            .bishop => "角",
+            .rook => "飛",
+            .pawn => "歩",
+            .king => "玉",
+            .p_silver => "全",
+            .p_lance => "杏",
+            .p_knight => "圭",
+            .p_bishop => "馬",
+            .p_rook => "龍",
+            .p_pawn => "と",
+            .no_piece => "・",
+        };
+    }
 };
 
 pub const Piece = packed struct(u5) {

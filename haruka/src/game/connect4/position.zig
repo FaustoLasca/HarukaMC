@@ -7,6 +7,16 @@ const Player = base.Player;
 const Move = base.Move;
 const bitboard = base.bitboard;
 
+/// escape sequences for the terminal, they apply to all the text that comes after them
+const ansi = struct {
+    const reset = "\x1b[0m";
+    const dim = "\x1b[2m";
+    // red, yellow
+    const players = [2][]const u8{ "\x1b[31m", "\x1b[33m" };
+};
+// circle from the nerd fonts
+const disc_symbol = "\u{f111}";
+
 /// the allocators are not used, they are only there because other games need them
 pub const Position = struct {
     side_to_move: Player = .red,
@@ -137,6 +147,29 @@ pub const Position = struct {
         }
         return buff[0..string_len];
     }
+
+    /// prints the board with the names of the columns, it's called by print("{f}", .{&pos})
+    pub fn format(self: *const Position, w: *std.Io.Writer) std.Io.Writer.Error!void {
+        for (0..bitboard.n_rows) |i| {
+            const row = bitboard.n_rows - 1 - i;
+            for (0..bitboard.n_columns) |column| {
+                const cell = bitboard.cell(column, row);
+                const color, const symbol = if (self.discs[0] & cell != 0)
+                    .{ ansi.players[0], disc_symbol }
+                else if (self.discs[1] & cell != 0)
+                    .{ ansi.players[1], disc_symbol }
+                else
+                    .{ ansi.dim, "·" };
+                try w.print(" {s}{s}{s}", .{ color, symbol, ansi.reset });
+            }
+            try w.writeByte('\n');
+        }
+        try w.writeAll(" a b c d e f g");
+
+        if (self.isGameOver()) return;
+        const color = ansi.players[self.side_to_move.idx()];
+        try w.print("\n{s}{t}{s} to move", .{ color, self.side_to_move, ansi.reset });
+    }
 };
 
 const testing = std.testing;
@@ -175,6 +208,23 @@ test "invalid strings" {
     var pos: Position = .{};
     for (cases) |str|
         try testing.expectError(error.InvalidBoard, pos.setString(testing.allocator, str));
+}
+
+test "format" {
+    var pos: Position = .{};
+    try pos.setString(testing.allocator, "......./......./......./......./r....../ry.....");
+    var buff: [2048]u8 = undefined;
+    const text = try std.fmt.bufPrint(&buff, "{f}", .{&pos});
+
+    const red = ansi.players[0] ++ disc_symbol;
+    const yellow = ansi.players[1] ++ disc_symbol;
+    try testing.expectEqual(2, std.mem.count(u8, text, red));
+    try testing.expectEqual(1, std.mem.count(u8, text, yellow));
+
+    // the first disc is in the fifth line, and the yellow one is after both red ones
+    const first_red = std.mem.indexOf(u8, text, red).?;
+    try testing.expectEqual(4, std.mem.count(u8, text[0..first_red], "\n"));
+    try testing.expect(std.mem.lastIndexOf(u8, text, red).? < std.mem.indexOf(u8, text, yellow).?);
 }
 
 test "end of the game" {

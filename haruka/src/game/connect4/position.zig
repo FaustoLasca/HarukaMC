@@ -44,7 +44,6 @@ pub const Position = struct {
         return self.discs[0] | self.discs[1];
     }
 
-    /// makes a move, the move has to be legal
     pub fn makeMove(self: *Position, _: Allocator, move: Move) Allocator.Error!void {
         const player = self.side_to_move;
         const discs = &self.discs[player.idx()];
@@ -65,8 +64,7 @@ pub const Position = struct {
         return self.winner != null or self.n_moves == bitboard.n_cells;
     }
 
-    /// returns the columns that are not full, or an empty slice if the game is over.
-    /// it points inside the position, so it's only valid until the position changes
+    /// the legal moves are the columns that are not full
     pub fn legalMoves(self: *Position) []const Move {
         if (self.isGameOver()) return &.{};
         var len: usize = 0;
@@ -80,7 +78,6 @@ pub const Position = struct {
         return self.moves_buff[0..len];
     }
 
-    /// sets the initial position of the game
     pub fn setStart(self: *Position, _: Allocator) Allocator.Error!void {
         self.* = .{};
     }
@@ -130,7 +127,6 @@ pub const Position = struct {
         if (bitboard.hasFour(self.discs[last_player.idx()])) self.winner = last_player;
     }
 
-    /// fills the buffer with the position's string, returns the string's slice
     pub fn getString(self: *const Position, buff: []u8) error{NoSpaceLeft}![]const u8 {
         if (buff.len < string_len) return error.NoSpaceLeft;
         for (buff[0..string_len], 0..) |*char, i| {
@@ -148,7 +144,7 @@ pub const Position = struct {
         return buff[0..string_len];
     }
 
-    /// prints the board with the names of the columns, it's called by print("{f}", .{&pos})
+    /// prints the board with the names of the columns
     pub fn format(self: *const Position, w: *std.Io.Writer) std.Io.Writer.Error!void {
         for (0..bitboard.n_rows) |i| {
             const row = bitboard.n_rows - 1 - i;

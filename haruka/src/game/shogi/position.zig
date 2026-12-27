@@ -206,8 +206,7 @@ pub const Position = struct {
         return pos;
     }
 
-    /// restores from a previous position, retaining the key_history memory.
-    /// self has to come from pos: a clone of it, with any number of moves made after
+    /// retains the key_history memory
     pub fn restoreFromPrevious(self: *Position, pos: *const Position) void {
         // keep the current key_history
         var history = self.key_history;
@@ -381,8 +380,6 @@ pub const Position = struct {
         sliding_captured: bool = false,
     };
 
-    /// makes a move, the move has to be legal.
-    /// if the allocation fails the position is left unchanged
     pub fn makeMove(self: *Position, gpa: Allocator, move: Move) Allocator.Error!void {
         try self.key_history.ensureUnusedCapacity(gpa);
 
@@ -563,9 +560,7 @@ pub const Position = struct {
         return true;
     }
 
-    /// returns the legal moves, generating them only the first time they are needed.
-    /// the slice is empty if and only if the game is over.
-    /// it points inside the position, so it's only valid until the position changes
+    /// the moves are generated only the first time they are needed
     pub fn legalMoves(self: *Position) []const Move {
         if (self.moves_len == null) self.generateMoves();
         return self.moves_buff[0..self.moves_len.?];
@@ -796,7 +791,7 @@ pub const Position = struct {
     }
 
     /// prints the board with the names of files and ranks, and the hands with the letters used to
-    /// drop the pieces. It's called by print("{f}", .{&pos})
+    /// drop the pieces
     pub fn format(self: *const Position, w: *std.Io.Writer) std.Io.Writer.Error!void {
         // the board is seen from black's side, each hand is on the side of its player
         try self.formatHand(w, .white);
@@ -842,7 +837,6 @@ pub const Position = struct {
 
     // game independent names
 
-    /// sets the initial position of the game
     pub fn setStart(self: *Position, gpa: Allocator) Allocator.Error!void {
         self.setSfen(gpa, start_sfen) catch |err| switch (err) {
             error.OutOfMemory => |e| return e,

@@ -12,7 +12,7 @@ pub fn main(init: std.process.Init) !void {
     var default_prng: std.Random.DefaultPrng = .init(42);
     const rng = default_prng.random();
 
-    const game = games.shogi;
+    const game = games.connect4;
     var mcts: Mcts(game) = .{.rng = rng};
     defer mcts.deinit(gpa);
     try mcts.setPosStart(gpa);

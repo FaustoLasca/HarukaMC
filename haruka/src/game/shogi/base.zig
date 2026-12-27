@@ -338,11 +338,9 @@ pub const Move = packed struct(u16) {
         return self.from.drop.pt;
     }
 
-    /// length of the longest move string
     pub const max_string_len = 5;
 
-    /// fills the buffer with the move's string, returns the string's slice
-    /// (USI notation: "7g7f", "8h2b+", "P*5e")
+    /// USI notation: "7g7f", "8h2b+", "P*5e"
     pub fn toString(self: Move, buff: *[max_string_len]u8) []const u8 {
         if (self.drop) {
             const piece = Piece{ .piece_type = self.fromPt(), .player = .black };
@@ -358,7 +356,6 @@ pub const Move = packed struct(u16) {
     }
 
     pub const Error = error{InvalidMove};
-    /// only the notation is checked, not if the move can be made in a position
     pub fn fromString(str: []const u8) Error!Move {
         if (str.len != 4 and str.len != 5) return Error.InvalidMove;
         const to = Square.fromString(str[2..4]) catch return Error.InvalidMove;

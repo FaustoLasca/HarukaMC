@@ -3,8 +3,11 @@ const Allocator = std.mem.Allocator;
 const Random = std.Random;
 const math = std.math;
 
-pub fn Node(comptime Game: type) type {
+const interface = @import("../game/interface.zig");
+
+pub fn Node(comptime G: type) type {
     return struct{
+        const Game = interface.check(G);
         const Move = Game.Move;
         const Self = @This();
 
@@ -41,8 +44,9 @@ pub fn Node(comptime Game: type) type {
     };
 }
 
-pub fn Mcts(comptime Game: type) type {
+pub fn Mcts(comptime G: type) type {
     return struct {
+        const Game = interface.check(G);
         const Self = @This();
         const Position = Game.Position;
         const Player = Game.Player;

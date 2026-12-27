@@ -1,5 +1,5 @@
 //! Entry point of the game: the only file that should be imported from outside this directory.
-//! The names declared here are the same for all the games, they are described in shogi.zig.
+//! What it has to declare is described in `game/interface.zig`.
 
 const base = @import("base.zig");
 const position = @import("position.zig");

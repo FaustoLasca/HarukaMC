@@ -1,23 +1,5 @@
 //! Entry point of the game: the only file that should be imported from outside this directory.
-//!
-//! All the games have to declare the same names, so that an engine can take the game as a compile
-//! time parameter. These are the ones available here:
-//!
-//! - `Player`: enum with the two players
-//!     - `opponent()`
-//!     - `idx()`: to index arrays by player
-//! - `Move`: small value type, moves can be compared with `==`
-//!     - `max_string_len`, `toString(buff)`, `fromString(str)`
-//! - `Position`: state of a game, `.{}` is a valid value to call the setters on
-//!     - `setStart(gpa)`, `setString(gpa, str)`, `getString(buff)`, `deinit(gpa)`
-//!     - `format(w)`: prints the board for a person, it's called by `print("{f}", .{&pos})`
-//!     - `clone(gpa)`, `restoreFromPrevious(pos)`
-//!     - `legalMoves()`: there are none if and only if the game is over. The slice can point inside
-//!       the position, so it's only valid until the position changes
-//!     - `makeMove(gpa, move)`
-//!     - `isGameOver()`: calling `legalMoves` after this doesn't repeat any work
-//!     - `side_to_move`, `n_moves`
-//!     - `winner`: only valid after `isGameOver` returns true, null if it's a draw
+//! What it has to declare is described in `game/interface.zig`.
 
 const base = @import("base.zig");
 const movegen = @import("movegen.zig");

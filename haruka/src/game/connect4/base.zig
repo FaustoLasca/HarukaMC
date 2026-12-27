@@ -28,17 +28,15 @@ pub const Move = enum(u3) {
         return @backingInt(self);
     }
 
-    /// length of the longest move string
     pub const max_string_len = 1;
 
-    /// fills the buffer with the letter of the column, returns the string's slice
+    /// the string is the letter of the column
     pub fn toString(self: Move, buff: *[max_string_len]u8) []const u8 {
         buff[0] = @as(u8, 'a') + self.idx();
         return buff;
     }
 
     pub const Error = error{InvalidMove};
-    /// only the notation is checked, not if the move can be made in a position
     pub fn fromString(str: []const u8) Error!Move {
         return std.meta.stringToEnum(Move, str) orelse Error.InvalidMove;
     }

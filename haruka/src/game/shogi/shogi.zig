@@ -8,15 +8,15 @@
 //!     - `idx()`: to index arrays by player
 //! - `Move`: small value type, moves can be compared with `==`
 //!     - `max_string_len`, `toString(buff)`, `fromString(str)`
-//! - `max_moves`: size of the buffer needed by `generateMoves`
 //! - `Position`: state of a game, `.{}` is a valid value to call the setters on
 //!     - `setStart(gpa)`, `setString(gpa, str)`, `getString(buff)`, `deinit(gpa)`
 //!     - `clone(gpa)`, `restoreFromPrevious(pos)`
-//!     - `generateMoves(buff)`: legal moves, there are none if and only if the game is over
+//!     - `legalMoves()`: there are none if and only if the game is over. The slice can point inside
+//!       the position, so it's only valid until the position changes
 //!     - `makeMove(gpa, move)`
-//!     - `isGameOver()`
+//!     - `isGameOver()`: calling `legalMoves` after this doesn't repeat any work
 //!     - `side_to_move`, `n_moves`
-//!     - `winner`: after the end of the game, null if it's a draw
+//!     - `winner`: only valid after `isGameOver` returns true, null if it's a draw
 
 const base = @import("base.zig");
 const movegen = @import("movegen.zig");
@@ -25,7 +25,6 @@ const position = @import("position.zig");
 pub const Player = base.Player;
 pub const Move = base.Move;
 pub const Position = position.Position;
-pub const max_moves = movegen.max_moves;
 
 const std = @import("std");
 const testing = std.testing;
@@ -42,11 +41,9 @@ test {
 
 /// counts the leaves of the game tree at the given depth
 fn perft(comptime Game: type, gpa: Allocator, pos: *Game.Position, depth: usize) !u64 {
-    var buff: [Game.max_moves]Game.Move = undefined;
-    if (depth == 0) return 1;
-    const moves = pos.generateMoves(&buff);
     // finished games are leaves
-    if (moves.len == 0) return 1;
+    if (depth == 0 or pos.isGameOver()) return 1;
+    const moves = pos.legalMoves();
     if (depth == 1) return moves.len;
 
     var child = try pos.clone(gpa);
@@ -87,14 +84,11 @@ test "random playouts" {
     var pos = try root.clone(gpa);
     defer pos.deinit(gpa);
 
-    var buff: [Game.max_moves]Game.Move = undefined;
     for (0..20) |_| {
-        while (true) {
-            const moves = pos.generateMoves(&buff);
-            if (moves.len == 0) break;
+        while (!pos.isGameOver()) {
+            const moves = pos.legalMoves();
             try pos.makeMove(gpa, moves[prng.uintLessThan(usize, moves.len)]);
         }
-        try testing.expect(pos.isGameOver());
         pos.restoreFromPrevious(&root);
         try testing.expect(!pos.isGameOver());
     }

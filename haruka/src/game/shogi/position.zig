@@ -125,9 +125,10 @@ pub const KeyHistory = struct {
 pub const Position = struct {
     side_to_move: Player = .black,
     // repetitions are detected when making a move, but the lack of legal moves only when they are
-    // generated: use isGameOver or generateMoves to know if the game is over
+    // generated: use isGameOver to know if the game is over
     game_over: bool = false,
-    // null if the game is not over or if it's a draw
+    // null if the game is not over or if it's a draw. Like game_over, it's only up to date after
+    // calling isGameOver or legalMoves
     winner: ?Player = null,
     n_moves: u16 = 0,
 
@@ -153,6 +154,12 @@ pub const Position = struct {
     // squares between the player's king and the enemy sliding pieces aligned with it
     line_of_sight: [2]u81 = @splat(0),
 
+    // legal moves, generated only when they are needed: use legalMoves to get them.
+    // only the length is stored, as a slice would point to the old position after a copy
+    moves_buff: [movegen.max_moves]Move = undefined,
+    // null if the moves of the current position haven't been generated
+    moves_len: ?u16 = null,
+
     // history of zobrist keys, needed to check repetitions
     key_history: KeyHistory = .{},
 
@@ -175,6 +182,8 @@ pub const Position = struct {
         self.blockers = @splat(0);
         self.pinners = @splat(0);
         self.line_of_sight = @splat(0);
+
+        self.clearMoves();
 
         self.key_history.shrink(0);
     }
@@ -390,6 +399,7 @@ pub const Position = struct {
 
         self.winner = null;
         self.game_over = self.key_history.isRepetition();
+        self.clearMoves();
     }
 
     inline fn applyDrop(self: *Position, move: Move, key: *ZobristKey) BoardChange {
@@ -488,8 +498,7 @@ pub const Position = struct {
         // discovered check
         if (move.drop or self.blockers[enemy.idx()] & move.fromSq().bb() == 0) {
             return false;
-        }
-        else return attacks.lineBb(move.fromSq(), self.king_sq[enemy.idx()]) & to_bb == 0;
+        } else return attacks.lineBb(move.fromSq(), self.king_sq[enemy.idx()]) & to_bb == 0;
     }
 
     /// checks if a move leaves the king in check or is a checkmate by pawn drop.
@@ -546,27 +555,43 @@ pub const Position = struct {
         return true;
     }
 
-    /// fills the buffer with all the legal moves, returns the moves' slice.
-    /// the slice is empty if and only if the game is over
-    pub fn generateMoves(self: *Position, buff: *[movegen.max_moves]Move) []const Move {
-        if (self.game_over) return buff[0..0];
-        var list: movegen.MoveList = .{ .pos = self, .buff = buff };
+    /// returns the legal moves, generating them only the first time they are needed.
+    /// the slice is empty if and only if the game is over.
+    /// it points inside the position, so it's only valid until the position changes
+    pub fn legalMoves(self: *Position) []const Move {
+        if (self.moves_len == null) self.generateMoves();
+        return self.moves_buff[0..self.moves_len.?];
+    }
+
+    /// fills the buffer with all the legal moves and updates the result of the game
+    fn generateMoves(self: *Position) void {
+        // the game can already be over by repetition
+        if (self.game_over) {
+            self.moves_len = 0;
+            return;
+        }
+        var list: movegen.MoveList = .{ .pos = self, .buff = &self.moves_buff };
         switch (self.side_to_move) {
             inline else => |player| list.addAll(player),
         }
+        self.moves_len = @intCast(list.len);
         // a player without legal moves loses
         if (list.len == 0) {
             self.game_over = true;
             self.winner = self.side_to_move.opponent();
         }
-        return buff[0..list.len];
     }
 
-    /// this has to generate the moves: if they are needed too, it's better to call generateMoves
-    /// and check if there are any
+    /// has to be called every time the position changes
+    inline fn clearMoves(self: *Position) void {
+        // in safe builds this overwrites the buffer, so that the use of an old slice is noticed
+        self.moves_buff = undefined;
+        self.moves_len = null;
+    }
+
+    /// the moves generated to check this are kept for legalMoves
     pub fn isGameOver(self: *Position) bool {
-        var buff: [movegen.max_moves]Move = undefined;
-        return self.generateMoves(&buff).len == 0;
+        return self.legalMoves().len == 0;
     }
 
     pub fn computeKey(self: *const Position) ZobristKey {
@@ -839,9 +864,33 @@ test "clone and restore" {
     try testing.expectEqual(history_ptr, position.key_history.keys.items.ptr);
     try testing.expectEqualDeep(root.key_history, position.key_history);
     inline for (comptime std.meta.fieldNames(Position)) |name| {
-        if (comptime std.mem.eql(u8, name, "key_history")) continue;
+        // the unused part of the move buffer is undefined, so it can't be compared
+        if (comptime std.mem.eql(u8, name, "key_history") or
+            std.mem.eql(u8, name, "moves_buff")) continue;
         try testing.expectEqualDeep(@field(root, name), @field(position, name));
     }
+}
+
+test "legal moves of a clone" {
+    const allocator = testing.allocator;
+    var root: Position = .{};
+    defer root.deinit(allocator);
+    try root.setStart(allocator);
+    const root_moves = root.legalMoves();
+
+    // the clone has its own copy of the moves
+    var position = try root.clone(allocator);
+    defer position.deinit(allocator);
+    const moves = position.legalMoves();
+    try testing.expect(moves.ptr != root_moves.ptr);
+    try testing.expectEqualSlices(u16, @ptrCast(root_moves), @ptrCast(moves));
+
+    // changing the clone doesn't change the moves of the root
+    const first_move = root_moves[0];
+    try position.makeMove(allocator, first_move);
+    try testing.expect(!position.isGameOver());
+    try testing.expectEqual(30, root.legalMoves().len);
+    try testing.expect(root.legalMoves()[0] == first_move);
 }
 
 test "incremental updates" {
@@ -857,19 +906,20 @@ test "incremental updates" {
 
     for (0..20) |_| {
         try position.setStart(allocator);
-        while (position.n_moves < 1000) {
-            var move_buff: [movegen.max_moves]Move = undefined;
-            const moves = position.generateMoves(&move_buff);
-            if (moves.len == 0) break;
+        while (!position.isGameOver() and position.n_moves < 1000) {
+            const moves = position.legalMoves();
             try position.makeMove(allocator, moves[prng.uintLessThan(usize, moves.len)]);
 
             // setSfen computes everything from scratch
             var buff: [256]u8 = undefined;
             try recomputed.setSfen(allocator, try position.getSfen(&buff));
             inline for (comptime std.meta.fieldNames(Position)) |name| {
-                // the history and the results that depend on it are not in the sfen
+                // the history and the results that depend on it are not in the sfen, the moves are
+                // generated only when they are needed
                 if (comptime std.mem.eql(u8, name, "key_history") or
-                    std.mem.eql(u8, name, "game_over")) continue;
+                    std.mem.eql(u8, name, "game_over") or
+                    std.mem.eql(u8, name, "moves_buff") or
+                    std.mem.eql(u8, name, "moves_len")) continue;
                 try testing.expectEqualDeep(@field(recomputed, name), @field(position, name));
             }
             const key = recomputed.key_history.getLast();
@@ -938,8 +988,7 @@ test "pawn drop mate" {
     };
     for (cases) |case| {
         try position.setSfen(allocator, case[0]);
-        var buff: [movegen.max_moves]Move = undefined;
-        const moves = position.generateMoves(&buff);
+        const moves = position.legalMoves();
         const drop: Move = .initDrop(.pawn, .sq12);
         try testing.expectEqual(case[1], std.mem.indexOfScalar(Move, moves, drop) != null);
     }

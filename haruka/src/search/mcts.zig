@@ -53,7 +53,7 @@ pub fn Mcts(comptime Game: type) type {
         rng: Random, //needs to be passed
         depth: u16 = 0,
 
-        const c: f32 = math.sqrt2;
+        const c: f32 = 2 * math.sqrt2;
 
         pub fn deinit(self: *Self, gpa: Allocator) void {
             self.root_node.deinit(gpa);
@@ -138,8 +138,8 @@ pub fn Mcts(comptime Game: type) type {
                 n_moves += 1;
             }
             if (pos.winner) |winner| {
-                return if (winner == stm) 1 else 0;
-            } else return 0.5; // draw
+                return if (winner == stm) 1 else -1;
+            } else return 0; // draw
         }
 
         /// backup the value of the rollout
@@ -152,7 +152,7 @@ pub fn Mcts(comptime Game: type) type {
                 // invert value for every node
                 // each node contains Q(s, a) for the parent, so the value stored
                 // is for the opponent of the current node
-                const v = if (i % 2 == 1) 1-value else value;
+                const v = if (i % 2 == 1) -value else value;
                 node.q += (v - node.q)/n;
             }
         }

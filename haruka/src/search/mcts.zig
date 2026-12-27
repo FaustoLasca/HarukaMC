@@ -9,7 +9,7 @@ pub fn Node(comptime Game: type) type {
         const Self = @This();
 
         // parameters used to compute UCT
-        q: f32 = 0,
+        q: f32 = 0, // Q(s, a) from the point of view of the parent
         n: u32 = 0,
         // flags
         terminal: bool = false,
@@ -50,9 +50,15 @@ pub fn Mcts(comptime Game: type) type {
 
         root_pos: Position = .{},
         root_node: Node(Game) = .{},
-        depth: u8 = 0,
+        rng: Random, //needs to be passed
+        depth: u16 = 0,
 
         const c: f32 = math.sqrt2;
+
+        pub fn deinit(self: *Self, gpa: Allocator) void {
+            self.root_node.deinit(gpa);
+            self.root_pos.deinit(gpa);
+        }
 
         pub const StringError = error {
             InvalidString
@@ -68,10 +74,15 @@ pub fn Mcts(comptime Game: type) type {
             self.root_node.reset(gpa);
         }
 
+        pub fn setPosStart(self: *Self, gpa: Allocator) Allocator.Error!void {
+            try self.root_pos.setStart(gpa);
+            self.root_node.reset(gpa);
+        }
+
         /// select the leaf node node using uct at every move.
         /// pos is updated following the selection.
-        pub fn select(self: *Self, gpa: Allocator, node_buff: []*Node(Game), pos: *Position) 
-            Allocator.Error![]const *Node(Game)
+        fn select(self: *Self, gpa: Allocator, node_buff: []*Node(Game), pos: *Position) 
+            Allocator.Error![]*Node(Game)
         {
             var node = &self.root_node;
             node_buff[0] = node; // root as first node in the stack
@@ -79,13 +90,17 @@ pub fn Mcts(comptime Game: type) type {
             while (!node.isLeaf()) {
                 var max: f32 = -math.inf(f32);
                 var max_node: *Node(Game) = undefined;
+                // used to compute uct for all children
+                const log_n = @log(@as(f32, @floatFromInt(node.n)));
                 for (node.children) |*child| {
                     // with basic mcts, nodes with no visits are explored first
                     if (child.n == 0) {
                         max_node = child;
                         break;
                     }
-                    const uct = child.q + c * math.sqrt(math.log(f32, math.e, node.n)/child.n);
+                    // compute uct
+                    const child_n: f32 = @floatFromInt(child.n);
+                    const uct = child.q + c * @sqrt(log_n/child_n);
                     if (uct > max) {
                         max = uct;
                         max_node = child;
@@ -96,16 +111,29 @@ pub fn Mcts(comptime Game: type) type {
                 try pos.makeMove(gpa, node.move);
                 depth += 1;
             }
+            // expand the leaf: generate the moves and allocate nodes
+            if (pos.isGameOver()) {
+                node.terminal = true;
+            } else {
+                const moves = pos.legalMoves();
+                node.children = try gpa.alloc(Node(Game), moves.len);
+                for (moves, 0..) |move, i| {
+                    node.children[i] = .{};
+                    node.children[i].move = move;
+                }
+            }
+            // return a slice to the visited nodes in the buffer
             return node_buff[0..depth];
         }
 
         /// performs random rollout from the position and returns the result
-        pub fn rollout(gpa: Allocator, rng: Random, pos: *Position) Allocator.Error!f32 {
+        /// from the pov of the stm
+        fn rollout(self: *Self, gpa: Allocator, pos: *Position) Allocator.Error!f32 {
             const stm = pos.side_to_move;
             var n_moves: u16 = 0;
-            while (!pos.isGameOver() and n_moves < 2000) {
+            while (!pos.isGameOver() and n_moves < 1000) {
                 const moves = pos.legalMoves();
-                const move = moves[rng.uintLessThan(usize, moves.len)];
+                const move = moves[self.rng.uintLessThan(usize, moves.len)];
                 try pos.makeMove(gpa, move);
                 n_moves += 1;
             }
@@ -114,9 +142,66 @@ pub fn Mcts(comptime Game: type) type {
             } else return 0.5; // draw
         }
 
-        /// backup the value of the rollout and expands the leaf
-        pub fn backup(gpa: Allocator, nodes: []const*Node(Game)) void {
+        /// backup the value of the rollout
+        fn backup(value: f32, nodes: []*Node(Game)) Allocator.Error!void {
+           // backup the n and q values for all the nodes visited
+            for (1..nodes.len + 1) |i| {
+                const node = nodes[nodes.len - i];
+                node.n += 1;
+                const n: f32 = @floatFromInt(node.n);
+                // invert value for every node
+                // each node contains Q(s, a) for the parent, so the value stored
+                // is for the opponent of the current node
+                const v = if (i % 2 == 1) 1-value else value;
+                node.q += (v - node.q)/n;
+            }
+        }
 
+        /// runs a search with n simulations
+        pub fn search(self: *Self, gpa: Allocator, n_simulations: u32) Allocator.Error!void {
+            var pos = try self.root_pos.clone(gpa);
+            defer pos.deinit(gpa);
+            var node_buff: [256]*Node(Game) = undefined;
+            for (0..n_simulations) |_| {
+                // select + rollout + backup
+                const nodes = try self.select(gpa, &node_buff, &pos);
+                const value = try self.rollout(gpa, &pos);
+                try Self.backup(value, nodes);
+                // restore the position to the root before the next simulation
+                pos.restoreFromPrevious(&self.root_pos);
+                // update max depth
+                if (nodes.len > self.depth) self.depth = @intCast(nodes.len);
+            }
         }
     };
+}
+
+const testing = std.testing;
+
+test "mcts consistent results" {
+    const games = @import("../game/games.zig");
+
+    const all = testing.allocator;
+    var default_rng: Random.DefaultPrng = .init(42);
+    const prng = default_rng.random();
+    var mcts: Mcts(games.connect4) = .{.rng = prng};
+    defer mcts.deinit(all);
+    try mcts.setPosStart(all);
+
+    const n_sims = 100;
+    try mcts.search(all, n_sims);
+    std.debug.print("simulations: {} - depth: {}\n", .{n_sims, mcts.depth});
+
+    var sum_n: u32 = 0;
+    var sum_q: f32 = 0;
+    for (mcts.root_node.children) |child| {
+        sum_n += child.n;
+        const n: f32 = @floatFromInt(child.n);
+        sum_q += child.q * n;
+    }
+    const fl_sum_n: f32 = @floatFromInt(sum_n);
+    const mean_q = sum_q / fl_sum_n;
+    _ = mean_q;
+    try testing.expectEqual(n_sims, mcts.root_node.n);
+    try testing.expectEqual(n_sims - 1, sum_n);
 }

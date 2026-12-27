@@ -805,7 +805,7 @@ const testing = std.testing;
 const print = std.debug.print;
 
 test "position" {
-    print("{}\n", .{@sizeOf(Position)});
+    print("@sizeOf(Position): {}\n", .{@sizeOf(Position)});
 
     const allocator = testing.allocator;
 

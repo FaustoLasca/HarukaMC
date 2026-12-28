@@ -17,7 +17,7 @@ pub fn Node(comptime G: type) type {
         // flags
         terminal: bool = false,
         // move to update the position
-        move: Game.Move = undefined,
+        move: Move = undefined,
         // children are kept in a contiguous array allocated on expantion
         children: []Node(Game) = &.{},
 
@@ -35,6 +35,20 @@ pub fn Node(comptime G: type) type {
             self.deinit(gpa);
             // set all values to default
             self.* = .{};
+        }
+
+        /// returns the root node of the subtree connected to the given move
+        /// deinits the rest of the tree
+        pub fn extractSubtree(self: *Self, move: Move) Self {
+            var node: Self = .{};
+            for (self.children) |*child| {
+                if (child.move == move) {
+                    node = child.*; // copy child node
+                    child.children = &.{}; // disconnect self from subtree
+                    break;
+                }
+            }
+            return node;
         }
 
         pub fn isLeaf(self: *const Self) bool {
@@ -177,6 +191,28 @@ pub fn Mcts(comptime G: type) type {
                 if (nodes.len > self.depth) self.depth = @intCast(nodes.len);
             }
         }
+
+        pub fn bestMove(self: *const Self) Move {
+            // method can't be called when no moves are available
+            std.debug.assert(self.root_node.children.len != 0);
+            var move: Move = undefined;
+            var max_visits: u32 = 0;
+            for (self.root_node.children) |child| {
+                if (child.n > max_visits) {
+                    max_visits = child.n;
+                    move = child.move;
+                }
+            }
+            return move;
+        }
+
+        pub fn makeMove(self: *Self, gpa: Allocator, move: Move) Allocator.Error!void {
+            try self.root_pos.makeMove(gpa, move);
+            const subtree = self.root_node.extractSubtree(move);
+            self.root_node.deinit(gpa);
+            self.root_node = subtree;
+            self.depth -|= 1;
+        }
     };
 }
 
@@ -208,4 +244,9 @@ test "mcts consistent results" {
     _ = mean_q;
     try testing.expectEqual(n_sims, mcts.root_node.n);
     try testing.expectEqual(n_sims - 1, sum_n);
+
+    // test that the subtree is returned correctly
+    const idx = 0;
+    const move = mcts.root_node.children[idx].move;
+    try mcts.makeMove(all, move);
 }

@@ -19,7 +19,7 @@ pub fn main(init: std.process.Init) !void {
     });
     const rng = default_prng.random();
 
-    const game = games.connect4;
+    const game = games.shogi;
     var mcts: Mcts(game) = .{.rng = rng};
     defer mcts.deinit(gpa);
     try mcts.setPosStart(gpa);
@@ -27,10 +27,11 @@ pub fn main(init: std.process.Init) !void {
     try out.print("{f}\n", .{&mcts.root_pos});
     try out.flush();
 
-    const n_simulations = 1000;
+    const n_simulations = 10000;
     while (!mcts.root_pos.isGameOver()) {
         var move: game.Move = undefined;
-        if (mcts.root_pos.side_to_move.idx() == 0) {
+        // if (mcts.root_pos.side_to_move.idx() == 0) {
+        if (false) {
             const legal = mcts.root_pos.legalMoves();
             move = while(true) {
                 try out.writeAll("your move: ");

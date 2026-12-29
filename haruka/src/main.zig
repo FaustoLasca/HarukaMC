@@ -27,7 +27,7 @@ pub fn main(init: std.process.Init) !void {
     try out.print("{f}\n", .{&mcts.root_pos});
     try out.flush();
 
-    const n_simulations = 10000;
+    const n_simulations = 10_000;
     while (!mcts.root_pos.isGameOver()) {
         var move: game.Move = undefined;
         // if (mcts.root_pos.side_to_move.idx() == 0) {

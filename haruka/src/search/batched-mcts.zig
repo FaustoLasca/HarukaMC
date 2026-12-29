@@ -101,12 +101,15 @@ pub fn Mcts(comptime G: type) type {
 
         /// select the leaf node node using uct at every move.
         /// pos is updated following the selection.
-        fn select(self: *Self, gpa: Allocator, node_buff: []*Node(Game), pos: *Position) 
-            Allocator.Error![]*Node(Game)
-        {
+        fn select(
+            self: *Self,
+            gpa: Allocator,
+            pos: *Position,
+            nodes: *ArrayList(*Node(Game)),
+        ) Allocator.Error!bool {
             var node = &self.root_node;
             node.in_flight += 1; // add virtual visit to root node, skipped in loop
-            node_buff[0] = node; // root as first node in the stack
+            nodes.appendAssumeCapacity(node); // root as first node in the stack
             var depth: usize = 1;
             while (!node.isLeaf()) {
                 var max: f32 = -math.inf(f32);
@@ -127,12 +130,14 @@ pub fn Mcts(comptime G: type) type {
                         max_node = child;
                     }
                 }
-                node_buff[depth] = max_node;
+                nodes.appendAssumeCapacity(max_node);
                 max_node.in_flight += 1;
                 node = max_node;
                 try pos.makeMove(gpa, node.move);
                 depth += 1;
             }
+            // if node was already selected, return false (collision)
+            if (node.in_flight > 0) return false;
             // expand the leaf: generate the moves and allocate nodes
             if (pos.isGameOver()) {
                 node.terminal = true;
@@ -144,8 +149,8 @@ pub fn Mcts(comptime G: type) type {
                     node.children[i].move = move;
                 }
             }
-            // return a slice to the visited nodes in the buffer
-            return node_buff[0..depth];
+            // no collision
+            return true;
         }
 
         /// performs random rollout from the position and returns the result
@@ -165,7 +170,7 @@ pub fn Mcts(comptime G: type) type {
         }
 
         /// backup the value of the rollout
-        fn backup(value: f32, nodes: []*Node(Game)) Allocator.Error!void {
+        fn backup(value: f32, nodes: ArrayList(*Node(Game))) Allocator.Error!void {
             const in_flight = nodes[nodes.len - 1].in_flight;
             // backup the n and q values for all the nodes visited
             for (1..nodes.len + 1) |i| {
@@ -181,28 +186,76 @@ pub fn Mcts(comptime G: type) type {
             }
         }
 
-        const SimulationData = struct {
-            pos: Position,
-            node_buff: [256]Node(Game) = undefined,
-            nodes: []*Node(Game) = &.{},
-        };
+        /// runs a batch of simulations
+        pub fn runBatch(
+            self: *Self,
+            gpa: Allocator,
+            batch_size: u16,
+            max_retries: u16
+        ) Allocator.Error!void {
+            // TODO: MAKE A STRUCT FOR THE BATCH SIMULATION, WITH:
+            // - CONTIGUOUS DATA STRUCTURES FOR THE BATCH FIELDS
+            // - LEN SIMILAR TO ARRAYLIST(BUT NOT AS RESTRICTIVE)
+            // - UTILS TO ACCESS ELEMENTS BY INDEX (IF NECESSARY)
+            // data set up by select for rollout (Position)
+            var pos: ArrayList(Position) = .initCapacity(gpa, batch_size);
+            defer {
+                for (pos.items) |p| p.deinit(gpa);
+                pos.deinit(gpa);
+            }
+            // data set up by select for backup (Node stacks)
+            var nodes: ArrayList(ArrayList(*Node(Game))) = .initCapacity(gpa, batch_size);
+            defer nodes.deinit(gpa);
+            // run selections
+            var retries: u16 = 0;
+            outer: for (0..batch_size) |i| {
+                pos.appendAssumeCapacity(try self.root_pos.clone(gpa));
+                nodes.appendAssumeCapacity(.initCapacity(gpa, 32));
+                while (!try self.select(gpa, &pos.items[i], &nodes.items[i])) {
+                    pos.items[i].restoreFromPrevious(&self.root_pos);
+                    nodes.items[i].shrinkRetainingCapacity(0);
+                    retries += 1;
+                    // if max numbers of retries is reached, shrink back to
+                    // correct size and stop selections
+                    if (retries >= max_retries) {
+                        pos.shrinkRetainingCapacity(pos.items.len - 1);
+                        nodes.shrinkRetainingCapacity(nodes.items.len - 1);
+                        break :outer;
+                    }
+                }
+            }
+            // run rollouts
 
-        /// runs a search with n simulations
+            // run backups
+        }
+
+        /// runs a search with n simulations0
         pub fn search(
             self: *Self,
             gpa: Allocator,
             n_batches: u32,
             batch_size: u16,
-            max_reties: u16,
+            max_retries: u16,
         ) Allocator.Error!void {
+            // TODO: REDO EVERYTHING
+            // separate run_batch function, called by search n_batches times
+            // first select all samples initializing the sim_datas
+            // then backup all of them and store values
             var sims: ArrayList(SimulationData) = .initCapacity(gpa, batch_size);
             defer {
                 for (sims.items) |*item| item.pos.deinit(gpa);
                 sims.deinit(gpa);
             }
-            var node_buff: [256]*Node(Game) = undefined;
-            var reties: u16 = 0;
-            for (0..n_batches) |_| {
+            var retries: u16 = 0;
+            for (0..n_batches) |idx| {
+                // set up the simulation
+                sims.appendAssumeCapacity(.{.pos = try self.root_pos.clone(gpa)});
+                // retry until a new leaf is selected
+                while (retries < max_retries) {
+                    try self.select(gpa, &sims.items[idx]);
+                    const value = try self.rollout(gpa, &sims.items[idx].pos);
+                    try Self.backup(value, &sims.items[idx].nodes);
+                }
                 // select + rollout + backup
                 const nodes = try self.select(gpa, &node_buff, &pos);
                 const value = try self.rollout(gpa, &pos);

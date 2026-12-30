@@ -146,7 +146,7 @@ pub fn Mcts(comptime G: type) type {
         pub fn setPosString(self: *Self, gpa: Allocator, str: []const u8) SetStringError!void {
             self.root_pos.setString(gpa, str) catch |err| {
                 switch (err) {
-                    Allocator.Error.OutOfMemory => return Allocator.Error.OutOfMemory,
+                    error.OutOfMemory => return error.OutOfMemory,
                     else => return StringError.InvalidString,
                 }
             };

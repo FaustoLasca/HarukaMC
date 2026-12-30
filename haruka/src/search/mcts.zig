@@ -18,7 +18,7 @@ pub fn Node(comptime G: type) type {
         terminal: bool = false,
         // move to update the position
         move: Move = undefined,
-        // children are kept in a contiguous array allocated on expantion
+        // children are kept in a contiguous array allocated on expansion
         children: []Node(Game) = &.{},
 
         pub fn deinit(self: *Self, gpa: Allocator) void {
@@ -81,11 +81,11 @@ pub fn Mcts(comptime G: type) type {
         pub const StringError = error {
             InvalidString
         };
-        pub const SetStringError = StringError | Allocator.Error;
+        pub const SetStringError = StringError || Allocator.Error;
         pub fn setPosString(self: *Self, gpa: Allocator, str: []const u8) SetStringError!void {
-            try self.root_pos.setString(gpa, str) catch |err| {
+            self.root_pos.setString(gpa, str) catch |err| {
                 switch (err) {
-                    Allocator.Error.OutOfMemory => return err,
+                    Allocator.Error.OutOfMemory => return Allocator.Error.OutOfMemory,
                     else => return StringError.InvalidString,
                 }
             };

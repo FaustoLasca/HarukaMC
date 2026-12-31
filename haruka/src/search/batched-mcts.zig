@@ -77,7 +77,7 @@ pub fn BatchData(comptime G: type) type {
         // current len of the batch, can't grow above batch size
         len: usize,
 
-        pub fn init(gpa: Allocator, bs: usize) Allocator.Error!Self {
+        pub fn init(gpa: Allocator, bs: usize, root_pos: *Position) Allocator.Error!Self {
             const nodes = try gpa.alloc(ArrayList(*Node(Game)), bs);
             var init_nodes: usize = 0;
             errdefer {
@@ -88,10 +88,16 @@ pub fn BatchData(comptime G: type) type {
                 node.* = try .initCapacity(gpa, 32);
                 init_nodes += 1;
             }
-            // TODO: initialize pos slots (e.g. clone root_pos once here or on search start) instead
-            // of leaving them undefined; otherwise deinit crashes on unreached slots (e.g. Shogi)
             const pos = try gpa.alloc(Position, bs);
-            errdefer gpa.free(pos);
+            var init_pos: usize = 0;
+            errdefer {
+                for (pos[0..init_pos]) |*p| p.deinit(gpa);
+                gpa.free(pos);
+            }
+            for (pos) |*p| {
+                p.* = try root_pos.clone(gpa);
+                init_pos += 1;
+            }
             const val = try gpa.alloc(f32, bs);
             return Self{
                 .pos = pos,
@@ -167,7 +173,6 @@ pub fn Mcts(comptime G: type) type {
             nodes: *ArrayList(*Node(Game)),
         ) Allocator.Error!bool {
             var node = &self.root_node;
-            node.in_flight += 1; // add virtual visit to root node, skipped in loop
             try nodes.append(gpa, node); // root as first node in the stack
             while (!node.isLeaf()) {
                 var max: f32 = -math.inf(f32);
@@ -188,26 +193,32 @@ pub fn Mcts(comptime G: type) type {
                         max_node = child;
                     }
                 }
+                // add the virtual visit to the node before updating, after the computations
+                node.in_flight += 1;
                 try nodes.append(gpa, max_node);
-                max_node.in_flight += 1;
                 node = max_node;
                 try pos.makeMove(gpa, node.move);
             }
+            // add virtual visit to last node (skipped in loop)
+            node.in_flight += 1;
             // if node was already selected by other nodes too, return false (collision)
             // check is >1 as current search already adds 1
             if (node.in_flight > 1) return false;
             // expand the leaf: generate the moves and allocate nodes
-            // TODO: skip pos.isGameOver() when node.terminal is already true to avoid redundant movegen
-            if (pos.isGameOver()) {
-                node.terminal = true;
-            } else {
-                const moves = pos.legalMoves();
-                node.children = try gpa.alloc(Node(Game), moves.len);
-                for (moves, 0..) |move, i| {
-                    node.children[i] = .{};
-                    node.children[i].move = move;
+            if (!node.terminal) {
+                if (pos.isGameOver()) {
+                    node.terminal = true;
+                } else if (!node.terminal) {
+                    const moves = pos.legalMoves();
+                    node.children = try gpa.alloc(Node(Game), moves.len);
+                    for (moves, 0..) |move, i| {
+                        node.children[i] = .{};
+                        node.children[i].move = move;
+                    }
                 }
             }
+            // update depth
+            if (self.depth < nodes.items.len) self.depth = @intCast(nodes.items.len);
             // no collision
             return true;
         }
@@ -245,21 +256,20 @@ pub fn Mcts(comptime G: type) type {
             }
         }
 
-        /// runs a batch of simulations
+        /// runs a batch of simulations, returns the number rollouts done
         pub fn runBatch(
             self: *Self,
             gpa: Allocator,
             batch_data: *BatchData(Game), // pass it to avoid allocating every batch
             max_retries: u16
-        ) Allocator.Error!void {
+        ) Allocator.Error!usize {
             // reset the batch_data
             batch_data.reset();
             const batch_size = batch_data.getBatchSize();
             // run selections
             var retries: u16 = 0;
             outer: for (0..batch_size) |i| {
-                // TODO: replace clone with restoreFromPrevious(&self.root_pos) once BatchData.pos
-                // is initialized from root_pos; overwriting here leaks Position memory across batches
+                batch_data.pos[i].deinit(gpa);  // deinit before replacing to avoid leaking memory
                 batch_data.pos[i] = try self.root_pos.clone(gpa); // set position to root
                 batch_data.nodes[i].shrinkRetainingCapacity(0); // reset nodes stack
                 while (!try self.select(gpa, &batch_data.pos[i], &batch_data.nodes[i])) {
@@ -273,20 +283,32 @@ pub fn Mcts(comptime G: type) type {
                 batch_data.len += 1;
             }
             // run rollouts
-
+            for (0..batch_data.len) |i| {
+                batch_data.val[i] = try self.rollout(gpa, &batch_data.pos[i]);
+            }
             // run backups
-            // TODO: assert(self.root_node.in_flight == 0) after backups to catch any virtual visit leaks
+            for (0..batch_data.len) |i| {
+                Self.backup(batch_data.val[i], batch_data.nodes[i]);
+            }
+            std.debug.assert(self.root_node.in_flight == 0);
+            return batch_data.len;
         }
 
         /// runs a search with n simulations
         pub fn search(
             self: *Self,
             gpa: Allocator,
-            n_batches: u32,
+            simulations: u32,
             batch_size: u16,
             max_retries: u16,
         ) Allocator.Error!void {
-       }
+            var total_sims: u32 = 0;
+            var batch: BatchData(Game) = try .init(gpa, batch_size, &self.root_pos);
+            defer batch.deinit(gpa);
+            while (total_sims < simulations) {
+                total_sims += @intCast(try self.runBatch(gpa, &batch, max_retries));
+            }
+        }
 
         pub fn bestMove(self: *const Self) Move {
             // method can't be called when no moves are available
@@ -325,8 +347,11 @@ test "mcts consistent results" {
     try mcts.setPosStart(all);
 
     const n_sims = 100;
-    try mcts.search(all, n_sims);
-    std.debug.print("simulations: {} - depth: {}\n", .{n_sims, mcts.depth});
+    const batch_size = 10;
+    try mcts.search(all, n_sims, batch_size, 20);
+    std.debug.print(
+        "simulations: {} - actual simulations: {} - depth: {}\n",
+        .{n_sims, mcts.root_node.n, mcts.depth});
 
     var sum_n: u32 = 0;
     var sum_q: f32 = 0;
@@ -338,11 +363,45 @@ test "mcts consistent results" {
     const fl_sum_n: f32 = @floatFromInt(sum_n);
     const mean_q = sum_q / fl_sum_n;
     _ = mean_q;
-    try testing.expectEqual(n_sims, mcts.root_node.n);
-    try testing.expectEqual(n_sims - 1, sum_n);
+    try testing.expectEqual(mcts.root_node.n, sum_n + 1);
 
     // test that the subtree is returned correctly
     const idx = 0;
     const move = mcts.root_node.children[idx].move;
     try mcts.makeMove(all, move);
+}
+
+fn expectTreesEqual(comptime G: type, plain: *const @import("mcts.zig").Node(G), batched: *const Node(G)) !void {
+    try testing.expectEqual(plain.n, batched.n);
+    try testing.expectEqual(plain.q, batched.q);
+    try testing.expectEqual(plain.terminal, batched.terminal);
+    try testing.expectEqual(plain.children.len, batched.children.len);
+    for (plain.children, batched.children) |*p_child, *b_child| {
+        try testing.expectEqual(p_child.move, b_child.move);
+        try expectTreesEqual(G, p_child, b_child);
+    }
+}
+
+test "batched mcts with batch size 1 equals plain mcts" {
+    const games = @import("../game/games.zig");
+    const plain_mcts = @import("mcts.zig");
+
+    const all = testing.allocator;
+    const n_sims = 500;
+
+    var plain_rng: Random.DefaultPrng = .init(42);
+    var plain: plain_mcts.Mcts(games.connect4) = .{ .rng = plain_rng.random() };
+    defer plain.deinit(all);
+    try plain.setPosStart(all);
+    try plain.search(all, n_sims);
+
+    var batched_rng: Random.DefaultPrng = .init(42);
+    var batched: Mcts(games.connect4) = .{ .rng = batched_rng.random() };
+    defer batched.deinit(all);
+    try batched.setPosStart(all);
+    try batched.search(all, n_sims, 1, 0);
+
+    try testing.expectEqual(plain.depth, batched.depth);
+    try testing.expectEqual(plain.bestMove(), batched.bestMove());
+    try expectTreesEqual(games.connect4, &plain.root_node, &batched.root_node);
 }

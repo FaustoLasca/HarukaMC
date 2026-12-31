@@ -1,6 +1,6 @@
 const std = @import("std");
 const games = @import("game/games.zig");
-const Mcts = @import("search/mcts.zig").Mcts;
+const Mcts = @import("search/batched-mcts.zig").Mcts;
 
 pub fn main(init: std.process.Init) !void {
     var out_buff: [4096]u8 = undefined;
@@ -19,7 +19,7 @@ pub fn main(init: std.process.Init) !void {
     });
     const rng = default_prng.random();
 
-    const game = games.shogi;
+    const game = games.connect4;
     var mcts: Mcts(game) = .{.rng = rng};
     defer mcts.deinit(gpa);
     try mcts.setPosStart(gpa);
@@ -27,7 +27,9 @@ pub fn main(init: std.process.Init) !void {
     try out.print("{f}\n", .{&mcts.root_pos});
     try out.flush();
 
-    const n_simulations = 10_000;
+    const n_simulations = 1_000_000;
+    const batch_size = 256;
+    const max_retries = 1000;
     while (!mcts.root_pos.isGameOver()) {
         var move: game.Move = undefined;
         // if (mcts.root_pos.side_to_move.idx() == 0) {
@@ -51,7 +53,7 @@ pub fn main(init: std.process.Init) !void {
             };
         } else {
             // player 1 is mcts search
-            try mcts.search(gpa, n_simulations);
+            try mcts.search(gpa, n_simulations, batch_size, max_retries);
             move = mcts.bestMove();
         }
 
@@ -70,4 +72,5 @@ pub fn main(init: std.process.Init) !void {
 test {
     _ = @import("game/games.zig");
     _ = @import("search/mcts.zig");
+    _ = @import("search/batched-mcts.zig");
 }

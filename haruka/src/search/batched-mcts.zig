@@ -164,6 +164,12 @@ pub fn Mcts(comptime G: type) type {
             self.root_node.reset(gpa);
         }
 
+        const SelectResult = enum{
+            eval,
+            terminal,
+            collision
+        };
+
         /// select the leaf node using uct at every move.
         /// pos is updated following the selection.
         fn select(
@@ -171,10 +177,11 @@ pub fn Mcts(comptime G: type) type {
             gpa: Allocator,
             pos: *Position,
             nodes: *ArrayList(*Node(Game)),
-        ) Allocator.Error!bool {
+        ) Allocator.Error!SelectResult {
             var node = &self.root_node;
             try nodes.append(gpa, node); // root as first node in the stack
-            while (!node.isLeaf()) {
+            var depth: u16 = 1;
+            while (!node.isLeaf()) : (depth += 1) {
                 var max: f32 = -math.inf(f32);
                 var max_node: *Node(Game) = undefined;
                 // used to compute uct for all children, with virtual visits
@@ -201,26 +208,35 @@ pub fn Mcts(comptime G: type) type {
             }
             // add virtual visit to last node (skipped in loop)
             node.in_flight += 1;
-            // if node was already selected by other nodes too, return false (collision)
+            // update max depth
+            if (self.depth < depth) self.depth = depth;
+            // if node was already selected by other nodes too, return collision
             // check is >1 as current search already adds 1
-            if (node.in_flight > 1) return false;
-            // expand the leaf: generate the moves and allocate nodes
-            if (!node.terminal) {
-                if (pos.isGameOver()) {
+            if (node.in_flight > 1) return .collision
+            // if node is already selected as terminal, return terminal
+            else if (node.terminal) return .terminal
+            // if game is over, update node and return terminal
+            else if (pos.isGameOver()) {
                     node.terminal = true;
-                } else if (!node.terminal) {
-                    const moves = pos.legalMoves();
-                    node.children = try gpa.alloc(Node(Game), moves.len);
-                    for (moves, 0..) |move, i| {
-                        node.children[i] = .{};
-                        node.children[i].move = move;
-                    }
+                    node.q = Self.evalGameOver(pos, pos.side_to_move);
+                    return .terminal;
+            // otherwise expand the node and return return eval
+            } else {
+                const moves = pos.legalMoves();
+                node.children = try gpa.alloc(Node(Game), moves.len);
+                for (moves, 0..) |move, i| {
+                    node.children[i] = .{};
+                    node.children[i].move = move;
                 }
+                return .eval;
             }
-            // update depth
-            if (self.depth < nodes.items.len) self.depth = @intCast(nodes.items.len);
-            // no collision
-            return true;
+        }
+
+        /// returns the position's eval from the give pov
+        inline fn evalGameOver(pos: *Position, pov: Player) f32 {
+            if (pos.winner) |winner| {
+                return if (winner == pov) 1 else -1;
+            } else return 0; // draw
         }
 
         /// performs random rollout from the position and returns the result
@@ -234,10 +250,8 @@ pub fn Mcts(comptime G: type) type {
                 try pos.makeMove(gpa, move);
                 n_moves += 1;
             }
-            if (pos.winner) |winner| {
-                return if (winner == stm) 1 else -1;
-            } else return 0; // draw
-        }
+            return Self.evalGameOver(pos, stm);
+       }
 
         /// backup the value of the rollout
         fn backup(value: f32, nodes: ArrayList(*Node(Game))) void {
@@ -261,26 +275,45 @@ pub fn Mcts(comptime G: type) type {
             self: *Self,
             gpa: Allocator,
             batch_data: *BatchData(Game), // pass it to avoid allocating every batch
+            sim_budget: usize,
             max_retries: u16
         ) Allocator.Error!usize {
             // reset the batch_data
             batch_data.reset();
             const batch_size = batch_data.getBatchSize();
-            // run selections
+            // run selections to fill the batch,
+            // terminal nodes are backed up right away
+            var sims: usize = 0;
             var retries: u16 = 0;
             outer: for (0..batch_size) |i| {
                 batch_data.pos[i].deinit(gpa);  // deinit before replacing to avoid leaking memory
                 batch_data.pos[i] = try self.root_pos.clone(gpa); // set position to root
                 batch_data.nodes[i].shrinkRetainingCapacity(0); // reset nodes stack
-                while (!try self.select(gpa, &batch_data.pos[i], &batch_data.nodes[i])) {
+                var result = try self.select(gpa, &batch_data.pos[i], &batch_data.nodes[i]);
+                while (result != .eval) {
+                    switch (result) {
+                        .collision => {
+                            retries += 1;
+                            if (retries > max_retries) break :outer;
+                        },
+                        .terminal => {
+                            const p: *Position = &batch_data.pos[i];
+                            const value = Self.evalGameOver(p, p.side_to_move);
+                            Self.backup(value, batch_data.nodes[i]);
+                            sims += 1;
+                            if (sims >= sim_budget) break :outer;
+                        },
+                        else => unreachable,
+                    }
                     batch_data.pos[i].restoreFromPrevious(&self.root_pos);
                     batch_data.nodes[i].shrinkRetainingCapacity(0);
-                    retries += 1;
-                    // if max numbers of retries is reached stop selection
-                    if (retries > max_retries) break :outer;
+                    result = try self.select(gpa, &batch_data.pos[i], &batch_data.nodes[i]);
                 }
-                // sample successfully added, increase len
+                // sample successfully added
                 batch_data.len += 1;
+                sims += 1;
+                // if budget has beed reatched, stop selection
+                if (sims >= sim_budget) break :outer;
             }
             // run rollouts
             for (0..batch_data.len) |i| {
@@ -291,7 +324,7 @@ pub fn Mcts(comptime G: type) type {
                 Self.backup(batch_data.val[i], batch_data.nodes[i]);
             }
             std.debug.assert(self.root_node.in_flight == 0);
-            return batch_data.len;
+            return sims;
         }
 
         /// runs a search with n simulations
@@ -306,7 +339,8 @@ pub fn Mcts(comptime G: type) type {
             var batch: BatchData(Game) = try .init(gpa, batch_size, &self.root_pos);
             defer batch.deinit(gpa);
             while (total_sims < simulations) {
-                total_sims += @intCast(try self.runBatch(gpa, &batch, max_retries));
+                const budget: usize = simulations - total_sims;
+                total_sims += @intCast(try self.runBatch(gpa, &batch, budget, max_retries));
             }
         }
 

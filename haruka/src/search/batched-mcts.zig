@@ -10,18 +10,36 @@ pub fn Node(comptime G: type) type {
     return struct{
         const Game = interface.check(G);
         const Move = Game.Move;
+        const Position = Game.Position;
         const Self = @This();
+
+        pub const Type = enum{
+            unproven,
+            win,
+            draw,
+            loss,
+
+            /// helper to return Type from a given position
+            /// position must be game over
+            pub inline fn fromGameOver(pos: *Position) Type {
+                std.debug.assert(pos.isGameOver());
+                if (pos.winner) |winner| {
+                    if (winner == pos.side_to_move) return .win else return .loss;
+                } else return .draw;
+            }
+        };
 
         // parameters used to compute UCT
         q: f32 = 0, // Q(s, a) from the point of view of the parent
         n: u32 = 0,
         in_flight: u32 = 0, // virtual visits for batched mcts
-        // flags
-        terminal: bool = false,
         // move to update the position
         move: Move = undefined,
         // children are kept in a contiguous array allocated on expansion
         children: []Node(Game) = &.{},
+        // node type and distance to game over (for MCTS-Solver)
+        type: Type = .unproven,
+        gameover_dist: u16 = 0,
 
         pub fn deinit(self: *Self, gpa: Allocator) void {
             if (self.children.len > 0) {
@@ -54,8 +72,8 @@ pub fn Node(comptime G: type) type {
         }
 
         pub fn isLeaf(self: *const Self) bool {
-            // node is a leaf when it doesn't have results backed up
-            return self.n == 0 or self.terminal;
+            // node is a leaf when it doesn't have results backed up or it isn't proven
+            return self.n == 0 or self.type != .unproven;
         }
     };
 }
@@ -166,7 +184,7 @@ pub fn Mcts(comptime G: type) type {
 
         const SelectResult = enum{
             eval,
-            terminal,
+            proven,
             collision
         };
 
@@ -213,13 +231,19 @@ pub fn Mcts(comptime G: type) type {
             // if node was already selected by other nodes too, return collision
             // check is >1 as current search already adds 1
             if (node.in_flight > 1) return .collision
-            // if node is already selected as terminal, return terminal
-            else if (node.terminal) return .terminal
-            // if game is over, update node and return terminal
+            // if node is already proven, return proven
+            else if (node.type != .unproven) return .proven
+            // if game is over, update node and return proven
             else if (pos.isGameOver()) {
-                    node.terminal = true;
-                    node.q = Self.evalGameOver(pos, pos.side_to_move);
-                    return .terminal;
+                    node.type = Node(Game).Type.fromGameOver(pos);
+                    node.gameover_dist = 0;
+                    node.q = switch (node.type) {
+                        .win => 1,
+                        .draw => 0,
+                        .loss => -1,
+                        .unproven => unreachable
+                    };
+                    return .proven;
             // otherwise expand the node and return return eval
             } else {
                 const moves = pos.legalMoves();
@@ -233,10 +257,10 @@ pub fn Mcts(comptime G: type) type {
         }
 
         /// returns the position's eval from the give pov
-        inline fn evalGameOver(pos: *Position, pov: Player) f32 {
+        inline fn evalPosition(pos: *Position, pov: Player) f32 {
             if (pos.winner) |winner| {
                 return if (winner == pov) 1 else -1;
-            } else return 0; // draw
+            } else return 0; // draw (or game unfinished)
         }
 
         /// performs random rollout from the position and returns the result
@@ -250,7 +274,7 @@ pub fn Mcts(comptime G: type) type {
                 try pos.makeMove(gpa, move);
                 n_moves += 1;
             }
-            return Self.evalGameOver(pos, stm);
+            return Self.evalPosition(pos, stm);
        }
 
         /// backup the value of the rollout
@@ -296,9 +320,9 @@ pub fn Mcts(comptime G: type) type {
                             retries += 1;
                             if (retries > max_retries) break :outer;
                         },
-                        .terminal => {
+                        .proven => {
                             const p: *Position = &batch_data.pos[i];
-                            const value = Self.evalGameOver(p, p.side_to_move);
+                            const value = Self.evalPosition(p, p.side_to_move);
                             Self.backup(value, batch_data.nodes[i]);
                             sims += 1;
                             if (sims >= sim_budget) break :outer;
@@ -408,7 +432,6 @@ test "mcts consistent results" {
 fn expectTreesEqual(comptime G: type, plain: *const @import("mcts.zig").Node(G), batched: *const Node(G)) !void {
     try testing.expectEqual(plain.n, batched.n);
     try testing.expectEqual(plain.q, batched.q);
-    try testing.expectEqual(plain.terminal, batched.terminal);
     try testing.expectEqual(plain.children.len, batched.children.len);
     for (plain.children, batched.children) |*p_child, *b_child| {
         try testing.expectEqual(p_child.move, b_child.move);

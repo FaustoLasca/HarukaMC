@@ -372,15 +372,52 @@ pub fn Mcts(comptime G: type) type {
             // method can't be called when no moves are available
             std.debug.assert(self.root_node.children.len != 0);
             var move: Move = undefined;
-            var max_visits: u32 = 0;
-            for (self.root_node.children) |child| {
-                if (child.n > max_visits) {
-                    max_visits = child.n;
-                    move = child.move;
-                }
+            switch (self.root_node.type) {
+                // if node is unproven, choose most visits that isn't a loss
+                // (a nove can have a lot of visits and then be proven a loss)
+                .unproven => {
+                    var max_visits: u32 = 0;
+                    for (self.root_node.children) |child| {
+                        if (child.type != .win and child.n > max_visits) {
+                            max_visits = child.n;
+                            move = child.move;
+                        }
+                    }
+                },
+                // if node is a proven win, choose shortest loss child
+                .win => {
+                    var dist: u16 = math.maxInt(u16);
+                    for (self.root_node.children) |child| {
+                        if (child.type == .loss and child.gameover_dist < dist) {
+                            dist = child.gameover_dist;
+                            move = child.move;
+                        }
+                    }
+                },
+                // if the node is a draw, choose a draw child
+                .draw => {
+                    for (self.root_node.children) |child| {
+                        std.debug.assert(child.type != .loss and child.type != .unproven);
+                        if (child.type == .draw) {
+                            move = child.move;
+                            break;
+                        }
+                    }
+                },
+                // if node is a proven loss, choose the longest child (all children are losses)
+                .loss => {
+                    var dist: u16 = 0;
+                    for (self.root_node.children) |child| {
+                        std.debug.assert(child.type == .win);
+                        if (child.gameover_dist >= dist) { // >= to avoid undefined move
+                            dist = child.gameover_dist;
+                            move = child.move;
+                        }
+                    }
+                },
             }
             return move;
-        }
+       }
 
         pub fn makeMove(self: *Self, gpa: Allocator, move: Move) Allocator.Error!void {
             try self.root_pos.makeMove(gpa, move);
